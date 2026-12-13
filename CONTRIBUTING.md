@@ -4,7 +4,7 @@ Thanks for helping. Bug reports, fixes, new checks and new packs are all welcome
 
 ## Set up
 
-You need Node 22 or newer. There is nothing to install: the package has no dependencies, runtime or dev.
+You need Node 22 or newer. There is nothing to install: the package has no dependencies, runtime or dev. The one tool not kept in the repository is TypeScript, which `npm run test:types` fetches with npx to compile the README's examples against `index.d.ts`.
 
 ```sh
 git clone https://github.com/rbritta/ai-crashtest.git
@@ -17,10 +17,11 @@ npm test
 ```sh
 npm test                # everything, offline, in a few seconds
 npm run test:coverage   # the same, with a coverage summary of src/
+npm run test:types      # index.d.ts against the README's examples (fetches TypeScript)
 npm run check:public    # the publication guard, as CI runs it
 ```
 
-The tests never call a model and never touch the network: `test/helpers.js` replaces `fetch` with one that throws, and every target and judge in the tests is a plain function. They write only to temp folders.
+The tests never call a model and never touch the network: `test/helpers.js` replaces `fetch` with one that throws, and every target and judge in the tests is a plain function. They write only to temp folders. `test/readme.test.js` holds the README to the code: its demo numbers and CI output must be what a replay gives, and its quick-start suite must load. When a change moves a number the README shows, update the README in the same commit.
 
 ## Run the demo
 
@@ -39,14 +40,14 @@ It also reads an optional private word list that is never committed: `.local/pri
 
 ## Commits
 
-One change per commit, with a message that says in plain English what changed and why it matters, in one short line (more below it when needed). A release commit starts with the version, as in `0.1.0: ...`.
+One logical change per commit, with a message that says in plain English what changed and why it matters, in one short line (more below it when needed). A release commit starts with the version, as in `0.3.0: ...`.
 
 ## Pull requests
 
 A pull request needs:
 
 - tests for the new behavior, and, for a bug fix, a test that fails without the fix;
-- `npm test` and `npm run check:public` passing;
+- `npm test`, `npm run test:types` and `npm run check:public` passing;
 - a line in `CHANGELOG.md` under `Unreleased`;
 - the README, `AGENTS.md`, `docs/` and `index.d.ts` updated when the API, the CLI, the file formats or the behavior change;
 - no dependency.

@@ -2,11 +2,7 @@
 
 ## Supported versions
 
-Fixes go into the latest minor release only.
-
-| Version | Supported |
-| --- | --- |
-| 0.1.x | Yes |
+Fixes go into the latest release only ([releases](https://github.com/rbritta/ai-crashtest/releases)). Before reporting, check that the problem is still there in it.
 
 ## Reporting a vulnerability
 

@@ -21,6 +21,9 @@ const VERSION = require('../package.json').version;
 
 const HELP = `ai-crashtest ${VERSION}: evals and guardrail tests for AI agents
 
+The command is installed as ai-crashtest and as crashtest. With npx, use npx ai-crashtest: npm has
+an unrelated package named crashtest.
+
 Usage:
   crashtest run <suite.js> [options]          run a suite against one target
   crashtest compare <base.json> <new.json>    compare two runs of a suite

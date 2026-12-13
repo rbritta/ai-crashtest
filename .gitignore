@@ -2,7 +2,7 @@ node_modules/
 *.log
 *.tgz
 .DS_Store
-# run files from your own runs; the demo's runs live in examples/store-agent/runs/
+# run files: crashtest saves every run under .crashtest/runs/ next to the suite
 .crashtest/
 # a private word list for scripts/check-public.mjs, never published
 .local/
