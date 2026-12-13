@@ -21,7 +21,7 @@ jobs:
         with:
           # the publication guard reads every commit message
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
       - name: Tests, with a coverage summary
