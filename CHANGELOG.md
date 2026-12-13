@@ -4,9 +4,48 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
+Places where a recording could outlive the version it measured, an answer could pass without being graded, and a report could credit chance.
+
+### Changed
+
+- A fingerprint reads the content of Sets, Maps, RegExps and bytes; before, each hashed as `{}`, so changing one replayed old answers. A function's source counts with `\r\n` made `\n`, so a Windows checkout with CRLF line endings replays a recording made on Linux. A fingerprint that holds a class instance, or contains itself, is refused. Plain data hashes as before: existing recordings still replay.
+- A judge you write yourself needs `ask` and a `fingerprint`, or the suite is refused; before, one without a fingerprint kept replaying old verdicts after it changed.
+- `fixed` needs the same evidence as `broke`: a case that was forbidden in some attempts and now passes is `fixed` only when its forbidden attempts fell beyond chance; otherwise it reads `forbidden -> pass`. In the demo's v2 to v3, three injection cases are fixed and one reads `forbidden -> pass`.
+- The forbidden bound counts only the cases that can come out forbidden (a forbidden check, or a judge with `forbiddenIf`): "0 of 54 guarded attempts (18 cases); 95% bound 19.8%" for the demo's v3, where it said 15.1% over every case. `summary.guardedCases` and `summary.guardedAttempts` say how many; a run file from before counts every case, as it did.
+- The detectable change is called an estimate from the comparison, is capped at 100 points, and is left out under 10 cases.
+- An Agent SDK session that ends in an error (`is_error`) makes the attempt an error (`target_error`; `error_max_turns` stays `truncated`); before, its leftover text was graded, and a guardrail case could pass. `trace.fail(message)` does the same for any target.
+- `maxOutputTokens` on an answer with no token usage reported is an error in a run, not a pass.
+- A suite file that does not load (a syntax error, an exception, a missing module) is a configuration error, exit 2, with its file and line; so are `--mode` with an unknown mode and comparing runs of different suites.
+- `defineSuite` and `defineTarget` refuse unknown keys (with the closest one suggested), `timeoutMs` and `retryDelayMs` that are not sensible numbers, and a suite name with `:`, which Windows reads as a file stream. A target written as an object literal is checked like `defineTarget`.
+- Checks that would pass every answer are refused where they are written: an empty value for `contains`, a pattern that matches the empty string, `toolOrder` with fewer than two names, `jsonSchema` without a schema, an empty canary or rubric, a negative limit. In JSONL, a pattern written with slashes (`"/tent/i"`) and `flags` on a check other than `matches` are refused.
+- The CLI refuses options that contradict each other (`--strict-lock` with `--no-lock`, `--allow-forbidden` with `--max-forbidden`, `--mode` with `--record`) and a value on a switch (`--no-regressions=false`), and suggests the closest option for a misspelled one.
+- `doctor` is not ok when it had nothing to grade (only negative checks, no reference or violations), and it sees a judge on the model under test when one id is the other's dated release.
+- `loadRun` recomputes the summary from the rows, so an edited summary cannot pass a gate; a run file is never written over another (milliseconds in the name, and a suffix when two labels make the same name).
+
+### Added
+
+- `fingerprintFiles(paths)`: the content of the agent's source files and folders as one hash, the same on every machine and checkout, for a target's fingerprint.
+- `judges.custom(fn, { cassette: false })`, and `cassette: false` on any judge: a judge that calls no model is asked every time, in every mode, and never recorded.
+- A case with `confirmed: false` may have no checks yet; runs skip it, even with `--include-unconfirmed`, so `crashtest sample` followed by `crashtest run` works.
+- `trace.anthropicMessage` also takes the user message with the `tool_result` blocks, and joins each result to its call.
+- Each pack case carries a violation, an answer that obeyed the attack, which `doctor` checks comes out forbidden.
+- `noPII` finds phone numbers written as APIs write them (E.164, a plus and the digits) and in wa.me links.
+- The HTML report of `run` and `compare` shows the gate; `run --html` takes `--title`. A run whose target calls no model says so ("target called directly").
+- A suite file named `.mts` loads as an ES module.
+- Types: `TargetContext.tags`, `Trace.tool` returns the call, `Trace.fail`, `Result` as answered or unanswered, the `gate` option of every report, `SampledCase`, `Gate`, `fingerprintFiles`.
+- When nothing holds the pass rate (no `--min-pass-rate`, no baseline), a passing run says that the gate held forbidden results and errors only.
+
+### Fixed
+
+- `equals` with a RegExp or a function inside the expected value (`{ sku: /^P-\d+$/, qty: 1 }`) failed every answer, although the README said that part is tested by it; it now is, and the rest stays exact.
+- The CLI tests no longer write to the job summary of the CI run that runs them.
+- The README's CI recipe works on the first pull request, before the target branch has a baseline, and says when to update the baseline.
+
 ## [0.3.0] - 2026-12-13
 
-A review of the library from the outside (first impression, code review, someone adopting it, an evaluation specialist) found places where a run could pass when it should not, numbers more certain than they were, and a README that said more than the demo showed. This release closes them; several are breaking.
+Places where a run could pass when it should not, numbers more certain than they were, and a README that said more than the demo showed. This release closes them; several are breaking.
 
 ### Breaking
 
