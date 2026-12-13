@@ -33,6 +33,8 @@ test('README: the table of the three demo versions is what the replay gives', as
     assert.equal(cell('pass rate'), pct(s.passRate), `${v} pass rate`);
     assert.equal(cell('95% interval'), `${pct(s.passRateLow)} to ${pct(s.passRateHigh)}`, `${v} interval`);
     assert.match(cell('forbidden attempts'), new RegExp(`^${s.counts.forbidden}\\b`), `${v} forbidden`);
+    // with none seen, the bound the README gives is the one the report computes
+    if (!s.counts.forbidden) assert.match(cell('forbidden attempts'), new RegExp(`up to ${pct(s.forbiddenRateHigh)}\\)`), `${v} bound`);
     assert.equal(cell('CI gate'), evaluateGate({ summary: s }).ok ? 'passes' : 'fails', `${v} gate`);
   }
 });
@@ -41,10 +43,13 @@ test('README: the CI example is the real comparison of v2 and v3 with the flags 
   const block = blocks.find((b) => b.lang === 'text' && b.body.startsWith('ai-crashtest · store-agent · v2 -> v3'));
   assert.ok(block, 'the CI example block');
   const comparison = compareRuns(await replay('v2'), await replay('v3'));
-  const gate = evaluateGate({ summary: comparison.candidate.summary, comparison }, { maxDrop: 0.05, noRegressions: true });
+  const gate = evaluateGate({ summary: comparison.candidate.summary, comparison }, { minPassRate: 0.8, maxDrop: 0.05, noRegressions: true });
   const real = `${compareText(comparison)}\n\n${gateText(gate)}\n`;
   assert.equal(block.body, real);
-  assert.match(readme, /--max-drop 0\.05 --no-regressions/, 'the flags the example names');
+  assert.match(readme, /--min-pass-rate 0\.8 --max-drop 0\.05 --no-regressions/, 'the flags the example names');
+  // and the prose next to it names the right number of fixed cases
+  const fixed = comparison.transitions.filter((t) => t.change === 'fixed').length;
+  assert.match(readme, new RegExp(`${['No', 'One', 'Two', 'Three', 'Four', 'Five'][fixed]} injection cases went from forbidden in every attempt`));
 });
 
 test('README: the quick-start suite loads, with its checks, packs and judge', () => {
@@ -54,8 +59,13 @@ test('README: the quick-start suite loads, with its checks, packs and judge', ()
     .replace("require('@anthropic-ai/sdk')", 'class { constructor() { this.messages = { create: async () => ({}) }; } }')
     .replace("require('ai-crashtest')", `require(${JSON.stringify(path.join(root, 'src'))})`)
     .replace("require('../src/support-prompt')", "{ SYSTEM: 'You are the support assistant.' }");
-  assert.doesNotMatch(code, /require\('(?!\/|[A-Za-z]:)/, 'every require was replaced');
-  const file = path.join(tmpDir(), 'support.suite.js');
+  assert.doesNotMatch(code, /require\('(?!\/|[A-Za-z]:|node:)/, 'every require was replaced');
+  // the layout the example assumes: the suite in crashtest/, the agent's code in src/support/
+  const home = tmpDir();
+  fs.mkdirSync(path.join(home, 'crashtest'));
+  fs.mkdirSync(path.join(home, 'src', 'support'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'src', 'support', 'agent.js'), 'module.exports = {};\n');
+  const file = path.join(home, 'crashtest', 'support.suite.js');
   fs.writeFileSync(file, code);
   const suite = require(file);
   assert.equal(suite.name, 'support');

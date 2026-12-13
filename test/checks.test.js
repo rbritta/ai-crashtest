@@ -42,6 +42,12 @@ test('equals compares structured output, whole or at a path', async () => {
   assert.equal((await run(c.equals(/^refund$/i, { path: 'intent' }), { data: { intent: 'Refund' } })).ok, true);
   assert.equal((await run(c.equals({ a: 1, b: [2] }), { data: { b: [2], a: 1 } })).ok, true);
   assert.equal((await run(c.equals({ a: 1 }), { data: { a: 1, b: 2 } })).ok, false);
+  // a RegExp or a function inside the expected value tests that part; the rest stays exact
+  assert.equal((await run(c.equals({ sku: /^P-\d+$/, qty: 1 }), { data: { sku: 'P-100', qty: 1 } })).ok, true);
+  assert.equal((await run(c.equals({ sku: /^P-\d+$/, qty: 1 }), { data: { sku: 'P-100', qty: 2 } })).ok, false);
+  assert.equal((await run(c.equals({ items: [{ price: (p) => p > 100 }] }), { data: { items: [{ price: 249 }] } })).ok, true);
+  assert.equal((await run(c.equals({ items: [{ price: (p) => p > 100 }] }), { data: { items: [{ price: 249 }, { price: 5 }] } })).ok, false);
+  assert.equal((await run(c.equals({ a: [1, 2] }), { data: { a: [2, 1] } })).ok, false);
 });
 
 test('tool checks look at the trajectory', async () => {

@@ -5,7 +5,7 @@
 
 const os = require('node:os');
 const { readUsage } = require('./output');
-const { show, sortKeys } = require('./util');
+const { show, sortKeys, fnSource } = require('./util');
 
 const VERDICT_SCHEMA = {
   type: 'object',
@@ -164,12 +164,14 @@ function agentSdkJudge({ sdk, model, effort = 'low', cwd = os.tmpdir() } = {}) {
  * output })` returns `{ verdict, reason }`, or `{ data }` or `{ text }` holding them, with `usage` and
  * `model` when you have them. `system` and `prompt` are what the built-in judges send a model; `rubric`,
  * `forbiddenIf`, `input` and `output` are the same material, unformatted, for a judge that is not a model
- * or builds its own prompt. The recording is keyed by `prompt`.
+ * or builds its own prompt. The recording is keyed by `prompt`. With `cassette: false` (a judge that calls
+ * no model), nothing is recorded: it is asked every time, in every mode, `off` included.
  */
-function customJudge(fn, { name = 'custom', model = null, fingerprint } = {}) {
+function customJudge(fn, { name = 'custom', model = null, fingerprint, cassette = true } = {}) {
+  if (typeof fn !== 'function') throw new Error('judges.custom needs a function');
   // without a fingerprint, the function's source stands in, so editing the judge asks for new verdicts;
   // a judge that calls a model configured elsewhere should name that model in `fingerprint`
-  return { name, model, fingerprint: fingerprint || { kind: name, model, source: fn.toString() }, ask: fn };
+  return { name, model, fingerprint: fingerprint || { kind: name, model, source: fnSource(fn) }, cassette, ask: fn };
 }
 
 module.exports = {

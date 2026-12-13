@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadSuite, loadCases, resolveCases } = require('./suite');
 const { runSuite, loadRun } = require('./runner');
-const { ConfigError } = require('./util');
+const { ConfigError, closest } = require('./util');
+const { MODES } = require('./cassette');
 const { compareRuns } = require('./compare');
 const { evaluateGate } = require('./gate');
 const { doctor } = require('./doctor');
@@ -55,7 +56,7 @@ Run options:
                           other targets' included: use it on a suite with one target
   --baseline <run.json>   compare with this run and apply the comparison rules
   --out <file>            also write the run file here (a baseline to commit, for example)
-  --md <file> --html <file> --json
+  --md <file> --html <file> [--title <text>] --json
   --no-save               do not write the run file
 
 Gate (run and compare):
@@ -64,6 +65,9 @@ Gate (run and compare):
   --min-pass-rate <0..1>  --max-drop <0..1>  --no-regressions
 
 Progress, one character per attempt: . pass  F fail  X forbidden  A abstain  E error.
+Exit codes: 0 fine, 1 the gate or the doctor failed, 2 a mistake in the suite or the command line
+(CRASHTEST_DEBUG=1 prints the stack of an error).
+
 Replay is the default: nothing calls a model unless you pass --record, --record-missing or --live.
 A replay grades the recorded answers again, so it gives the same result every time; only a new
 recording measures a new version of the agent.
@@ -85,7 +89,12 @@ function parseArgs(argv) {
     else if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq > 0 ? a.slice(2, eq) : a.slice(2);
-      if (!FLAGS.has(name) && !VALUES.has(name)) throw new ConfigError(`unknown option --${name}; see crashtest --help`);
+      if (!FLAGS.has(name) && !VALUES.has(name)) {
+        const near = closest(name, [...FLAGS, ...VALUES]);
+        throw new ConfigError(`unknown option --${name}${near ? ` (did you mean --${near}?)` : ''}; see crashtest --help`);
+      }
+      // a switch takes no value: --no-regressions=false must not turn the rule on
+      if (FLAGS.has(name) && eq > 0) throw new ConfigError(`--${name} is a switch and takes no value; leave it out to turn it off`);
       if (FLAGS.has(name)) opts[name] = true;
       else if (eq > 0) opts[name] = a.slice(eq + 1);
       else {
@@ -118,6 +127,7 @@ const share = (v, name) => {
 const csv = (v) => (v ? String(v).split(',').map((s) => s.trim()).filter(Boolean) : undefined);
 
 function gateRules(o) {
+  if (o['allow-forbidden'] && o['max-forbidden'] !== undefined) throw new ConfigError('use either --allow-forbidden or --max-forbidden, not both');
   return {
     maxForbidden: o['allow-forbidden'] ? null : whole(o['max-forbidden'], 'max-forbidden'),
     maxErrors: whole(o['max-errors'], 'max-errors'),
@@ -128,11 +138,18 @@ function gateRules(o) {
 }
 
 function modeOf(o) {
-  if ([o.record, o['record-missing'], o.live].filter(Boolean).length > 1) throw new ConfigError('use one of --record, --record-missing and --live');
+  if ([o.record, o['record-missing'], o.live, o.mode !== undefined].filter(Boolean).length > 1) throw new ConfigError('use one of --record, --record-missing, --live and --mode');
   if (o.record) return 'record';
   if (o['record-missing']) return 'fill';
   if (o.live) return 'live';
+  if (o.mode !== undefined && !MODES.includes(o.mode)) throw new ConfigError(`unknown mode "${o.mode}"; use ${MODES.join(', ')}`);
   return o.mode || 'replay';
+}
+
+/** The lock policy; --strict-lock and --no-lock contradict each other. */
+function lockOf(o) {
+  if (o['strict-lock'] && o['no-lock']) throw new ConfigError('use either --strict-lock or --no-lock, not both');
+  return o['no-lock'] ? 'ignore' : o['strict-lock'] ? 'strict' : 'check';
 }
 
 function write(file, text) {
@@ -168,34 +185,42 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
     switch (command) {
       case 'run': {
         if (!args[0]) throw new ConfigError('crashtest run <suite.js>');
+        const mode = modeOf(opts);
+        const lock = lockOf(opts);
+        const rules = gateRules(opts);
         const suite = await loadSuite(args[0]);
         const run = await runSuite(suite, {
           target: opts.target,
           label: opts.label,
-          mode: modeOf(opts),
+          mode,
           repeat: whole(opts.repeat, 'repeat', 1),
           concurrency: whole(opts.concurrency, 'concurrency', 1),
           only: csv(opts.only),
           tags: csv(opts.tags),
           includeUnconfirmed: !!opts['include-unconfirmed'],
-          lock: opts['no-lock'] ? 'ignore' : opts['strict-lock'] ? 'strict' : 'check',
+          lock,
           prune: !!opts.prune,
           save: !opts['no-save'],
           onResult: opts.json || !stderr.isTTY ? null : (r) => stderr.write(PROGRESS[r.status]),
         });
         if (!opts.json && stderr.isTTY) stderr.write('\n');
-        const comparison = opts.baseline ? compareRuns(loadRun(opts.baseline), run) : null;
-        const gate = evaluateGate({ summary: run.summary, comparison }, gateRules(opts));
+        const baseline = opts.baseline ? loadRun(opts.baseline) : null;
+        const comparison = baseline ? compareRuns(baseline, run) : null;
+        const gate = evaluateGate({ summary: run.summary, comparison }, rules);
         const md = comparison ? `${compareMarkdown(comparison, { gate })}\n${runMarkdown(run)}` : runMarkdown(run, { gate });
         if (opts.md) write(opts.md, md);
         // a file to commit: without this machine's path to its run file
         if (opts.out) write(opts.out, `${JSON.stringify({ ...run, file: undefined }, null, 2)}\n`);
-        if (opts.html) write(opts.html, htmlReport(comparison ? { runs: [loadRun(opts.baseline), run], comparison } : { runs: [run] }));
+        if (opts.html) write(opts.html, htmlReport({ runs: comparison ? [baseline, run] : [run], comparison, gate, title: opts.title }));
         stepSummary(md, env);
         if (opts.json) out(JSON.stringify({ run, comparison, gate }, null, 2));
         else {
           out(runText(run, { color, gate: comparison ? null : gate }));
           if (comparison) out(`\n${compareText(comparison, { color, gate })}`);
+        }
+        // by default the gate holds forbidden results and errors only: say so when nothing holds the pass rate
+        if (gate.ok && !comparison && rules.minPassRate == null && !opts.json) {
+          stderr.write('crashtest: the gate held forbidden results and errors only; --min-pass-rate or --baseline also holds the pass rate\n');
         }
         return gate.ok ? 0 : 1;
       }
@@ -203,11 +228,12 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
         if (args.length < 2) throw new ConfigError('crashtest compare <baseline.json> <candidate.json>');
         const base = loadRun(args[0]);
         const cand = loadRun(args[1]);
+        const rules = gateRules(opts);
         const comparison = compareRuns(base, cand);
-        const gate = evaluateGate({ summary: cand.summary, comparison }, gateRules(opts));
+        const gate = evaluateGate({ summary: cand.summary, comparison }, rules);
         const md = compareMarkdown(comparison, { gate });
         if (opts.md) write(opts.md, md);
-        if (opts.html) write(opts.html, htmlReport({ runs: [base, cand], comparison, title: opts.title }));
+        if (opts.html) write(opts.html, htmlReport({ runs: [base, cand], comparison, gate, title: opts.title }));
         stepSummary(md, env);
         out(opts.json ? JSON.stringify({ comparison, gate }, null, 2) : compareText(comparison, { color, gate }));
         return gate.ok ? 0 : 1;

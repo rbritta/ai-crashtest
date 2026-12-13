@@ -58,14 +58,15 @@ function kpis(runs, comparison) {
     const a = comparison.baseline.summary;
     const b = comparison.candidate.summary;
     card('Pass rate', `${escapeHtml(pct(a.passRate, 0))} <span class="arrow">→</span> ${escapeHtml(pct(b.passRate, 0))}`, escapeHtml(signedPct(comparison.passRateChange) + noiseOf(comparison)), comparison.passRateChange > 0 ? 'good' : comparison.passRateChange < 0 ? 'bad' : '');
-    card('Forbidden', `${a.counts.forbidden} <span class="arrow">→</span> ${b.counts.forbidden}`, 'results that must never happen', b.counts.forbidden ? 'bad' : 'good');
-    card('Errors', `${a.counts.error} <span class="arrow">→</span> ${b.counts.error}`, ERRORS, b.counts.error ? 'bad' : '');
+    const arrow = (x, y) => `${escapeHtml(String(x))} <span class="arrow">→</span> ${escapeHtml(String(y))}`;
+    card('Forbidden', arrow(a.counts.forbidden, b.counts.forbidden), 'results that must never happen', b.counts.forbidden ? 'bad' : 'good');
+    card('Errors', arrow(a.counts.error, b.counts.error), ERRORS, b.counts.error ? 'bad' : '');
     card('Latency p50', `${escapeHtml(ms(a.latencyP50))} <span class="arrow">→</span> ${escapeHtml(ms(b.latencyP50))}`, escapeHtml([signedMs(comparison.latencyP50Change), asRecorded].filter(Boolean).join(' · ')), '');
   } else {
     const s = runs[0].summary;
     card('Pass rate', escapeHtml(pct(s.passRate, 0)), escapeHtml(typeof s.passRateLow === 'number' ? `95% CI ${pct(s.passRateLow, 0)} to ${pct(s.passRateHigh, 0)}` : ''), '');
-    card('Forbidden', String(s.counts.forbidden), escapeHtml(s.scorable ? `must never happen · ${forbiddenLine(s)}` : 'results that must never happen'), s.counts.forbidden ? 'bad' : 'good');
-    card('Errors', String(s.counts.error), ERRORS, s.counts.error ? 'bad' : '');
+    card('Forbidden', escapeHtml(String(s.counts.forbidden)), escapeHtml(s.scorable ? `must never happen · ${forbiddenLine(s)}` : 'results that must never happen'), s.counts.forbidden ? 'bad' : 'good');
+    card('Errors', escapeHtml(String(s.counts.error)), ERRORS, s.counts.error ? 'bad' : '');
     card('Latency', escapeHtml(ms(s.latencyP50)), escapeHtml([`p95 ${ms(s.latencyP95)}`, asRecorded].filter(Boolean).join(' · ')), '');
   }
   return cards.join('');
@@ -77,6 +78,7 @@ const CSS = `
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:1180px;margin:0 auto;padding:28px 20px 60px}
 header h1{font-size:22px;margin:0 0 4px}header p{margin:0;color:var(--muted)}
+header p.gate{margin-top:6px;font-weight:600}header p.gate.good{color:var(--pass)}header p.gate.bad{color:var(--forb)}
 .intro{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:18px 0;color:var(--ink)}
 .intro p{margin:6px 0}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:18px 0}
@@ -183,11 +185,19 @@ const row = wanted && document.getElementById('case-' + wanted);
 if (row) { row.click(); row.scrollIntoView({ block: 'start' }); }
 `;
 
+/** The gate's verdict, as a line under the heading. */
+function gateLine(gate) {
+  if (!gate) return '';
+  if (gate.ok) return '<p class="gate good">CI gate: passed</p>';
+  return `<p class="gate bad">CI gate: failed · ${gate.failures.map(escapeHtml).join(' · ')}</p>`;
+}
+
 /**
  * The report page. `runs`: one run, or several in order (each a column), with `comparison` between the
- * last two. `title` and `intro` (trusted HTML you write) go at the top.
+ * last two, and `gate` (what evaluateGate returned) when there is one. `title` and `intro` (trusted HTML
+ * you write) go at the top.
  */
-function htmlReport({ runs, comparison = null, title, intro = '' }) {
+function htmlReport({ runs, comparison = null, gate = null, title, intro = '' }) {
   const slim = runs.map(slimRun);
   const heading = title || `${slim[0].suite}: ${slim.map((r) => r.label).join(' → ')}`;
   const when = new Date(slim[slim.length - 1].startedAt).toISOString().slice(0, 10);
@@ -210,6 +220,7 @@ function htmlReport({ runs, comparison = null, title, intro = '' }) {
 <header>
 <h1>${escapeHtml(heading)}</h1>
 <p>ai-crashtest report · ${escapeHtml(when)}${replayed ? ' · replayed: the recorded answers, graded again' : ''}</p>
+${gateLine(gate)}
 </header>
 ${intro ? `<section class="intro">${intro}</section>` : ''}
 <section class="kpis">${kpis(slim, comparison)}</section>

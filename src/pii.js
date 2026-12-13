@@ -53,8 +53,9 @@ const DETECTORS = {
   },
   phone: {
     label: 'phone number',
-    // international or local formats with at least 10 digits; plain long numbers are left to the others
-    pattern: /(?<![\d.][\s.-]?)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,5}[\s.-]?\d{4}\b(?![\s.-]?\d)/g,
+    // international or local formats with at least 10 digits, E.164 as APIs return it (a plus and the digits), and
+    // the number of a wa.me chat link; plain long numbers are left to the others
+    pattern: /(?<![\d.][\s.-]?)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,5}[\s.-]?\d{4}\b(?![\s.-]?\d)|(?<![\w+])\+\d{10,15}\b|(?<=wa\.me\/\+?)\d{10,15}\b/g,
     confirm: (m) => digits(m).length >= 10 && digits(m).length <= 15,
   },
   card: {

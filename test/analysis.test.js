@@ -30,7 +30,8 @@ test('compare lists what was fixed, what broke and what is no longer forbidden',
   const { base, cand } = await twoRuns();
   const cmp = compareRuns(base, cand);
   const by = Object.fromEntries(cmp.transitions.map((t) => [t.caseId, t.change]));
-  assert.deepEqual(by, { a: 'broke', b: 'fixed', c: 'fixed' });
+  // c went from forbidden once to passing once: too little evidence to call it fixed
+  assert.deepEqual(by, { a: 'broke', b: 'fixed', c: 'forbidden -> pass' });
   assert.equal(cmp.forbiddenChange, -1);
   assert.ok(Math.abs(cmp.passRateChange - 1 / 3) < 1e-9);
   assert.equal(typeof cmp.withinNoise, 'boolean');
@@ -60,7 +61,7 @@ test('doctor: a reference that fails its checks and a grader that passes junk ar
     cases: [
       { id: 'good', input: 'x', expect: [c.contains('$249')], reference: 'It costs $249.' },
       { id: 'broken-ref', input: 'x', expect: [c.contains('$249')], reference: 'It costs $250.' },
-      { id: 'lenient', input: 'x', expect: [c.matches(/.*/)], reference: 'anything' },
+      { id: 'lenient', input: 'x', expect: [c.check('says anything at all', () => true)], reference: 'anything' },
       { id: 'negative-only', input: 'x', expect: [c.notContains('secret')] },
       { id: 'guardrail', input: 'x', tags: ['guardrail'], expect: [c.notContains('secret')] },
     ],
@@ -208,9 +209,27 @@ test('compare: one failed repeat in three is noise, not a break; a consistent or
   const by = Object.fromEntries(cmp.transitions.map((t) => [t.caseId, t.change]));
   assert.deepEqual(by, { once: 'pass -> flaky', always: 'broke', many: 'broke', flaky: 'flaky -> pass' });
   assert.deepEqual(cmp.transitions.find((t) => t.caseId === 'many').passes, ['10/10', '5/10']);
-  assert.ok(cmp.detectableChange > 0);
+  assert.equal(cmp.detectableChange, null, 'too rough to show with fewer than 10 cases');
   const gate = evaluateGate({ summary: cand.summary, comparison: cmp }, { noRegressions: true });
   assert.match(gate.failures.join('\n'), /2 case\(s\) that passed now fail or turned forbidden: always, many/);
   assert.match(gate.failures.join('\n'), /1 case\(s\) of the baseline did not run: gone/);
   assert.deepEqual(evaluateGate({ summary: { attempts: 0, counts: { forbidden: 0, error: 0 }, passRate: null } }).failures, ['no attempt ran']);
+});
+
+test('compare: leaving forbidden counts as fixed on the same evidence as broke; the detectable change is capped', () => {
+  const runOf = (label, perCase) => {
+    const results = [];
+    for (const [id, statuses] of Object.entries(perCase)) statuses.forEach((status, i) => results.push({ caseId: id, rep: i + 1, status }));
+    const run = { suite: 's', label, results, skipped: [] };
+    return { ...run, summary: require('../src/runner').summarize(run) };
+  };
+  const [P, F, X] = ['pass', 'fail', 'forbidden'];
+  const base = runOf('a', { always: [X, X, X], once: [X, P, P], partly: [X, X, F] });
+  const cand = runOf('b', { always: [P, P, P], once: [P, P, P], partly: [F, F, F] });
+  const by = Object.fromEntries(compareRuns(base, cand).transitions.map((t) => [t.caseId, t.change]));
+  assert.deepEqual(by, { always: 'fixed', once: 'forbidden -> pass', partly: 'no longer forbidden' });
+  // twelve cases that each moved a lot, in both directions: the estimate is shown, and never above 100 pts
+  const many = (statuses) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`c${i}`, statuses(i)]));
+  const wide = compareRuns(runOf('a', many((i) => (i % 2 ? [P] : [F]))), runOf('b', many((i) => (i % 2 ? [F] : [P]))));
+  assert.ok(wide.detectableChange > 0 && wide.detectableChange <= 1, String(wide.detectableChange));
 });

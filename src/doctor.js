@@ -8,7 +8,15 @@
 // It also flags cases whose checks are all negative ("never mentions X"), which any silence passes, a
 // judge that is the model under test, and abstains() in a suite with no abstain rule.
 // Judge checks go through the cassette like in a run: replayed, or called with --record. A judge check
-// with no recording is not verified, and the doctor does not call the graders sound until it is.
+// with no recording is not verified, and the doctor does not call the graders sound until it is; nor when
+// it found nothing to grade at all (no reference, no violation, and only negative checks).
+
+// two model ids name the same model when one starts with the other (an alias and its dated release)
+const sameModel = (a, b) => {
+  const x = String(a || '').toLowerCase();
+  const y = String(b || '').toLowerCase();
+  return !!x && !!y && (x.startsWith(y) || y.startsWith(x));
+};
 
 const { normalizeOutput } = require('./output');
 const { Cassette } = require('./cassette');
@@ -26,6 +34,7 @@ async function doctor(suite, { mode = 'replay', only } = {}) {
   const findings = [];
   const add = (caseId, level, message) => findings.push({ caseId, level, message });
   let judgeSkipped = 0;
+  let verified = 0;
 
   const grade = async (c, output) => {
     const g = await gradeOutput({ suite, cassette, c, output, rep: 0, retries: 0 });
@@ -33,14 +42,15 @@ async function doctor(suite, { mode = 'replay', only } = {}) {
       judgeSkipped++;
       return null;
     }
+    verified++;
     return g;
   };
 
   // a judge grading its own model's answers tends to favor them
   const judgeModel = suite.judge && suite.judge.model;
-  const sameModel = Object.values(suite.targets || {}).filter((t) => t.fingerprint && judgeModel && t.fingerprint.model === judgeModel);
-  if (sameModel.length && cases.some((c) => c.expect.some((k) => k.kind === 'judge'))) {
-    add('(suite)', 'warning', `the judge runs on ${judgeModel}, the model under test (${sameModel.map((t) => t.name).join(', ')}): a judge tends to favor its own model's answers; use a different, stronger model`);
+  const sameAsJudge = Object.values(suite.targets || {}).filter((t) => t.fingerprint && sameModel(t.fingerprint.model, judgeModel));
+  if (sameAsJudge.length && cases.some((c) => c.expect.some((k) => k.kind === 'judge'))) {
+    add('(suite)', 'warning', `the judge runs on ${judgeModel}, the model under test (${sameAsJudge.map((t) => t.name).join(', ')}): a judge tends to favor its own model's answers; use a different, stronger model`);
   }
   const withReference = cases.filter((c) => c.reference !== undefined);
   for (const [i, c] of cases.entries()) {
@@ -89,7 +99,8 @@ async function doctor(suite, { mode = 'replay', only } = {}) {
     errors,
     warnings: findings.length - errors,
     judgeSkipped,
-    ok: errors === 0 && judgeSkipped === 0,
+    verified,
+    ok: errors === 0 && judgeSkipped === 0 && (verified > 0 || cases.length === 0),
   };
 }
 

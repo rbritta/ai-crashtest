@@ -32,28 +32,115 @@ function closest(name, known) {
   return best;
 }
 
+/** A function's source text with \r\n made \n, so a checkout with CRLF line endings fingerprints the same. */
+const fnSource = (fn) => fn.toString().replace(/\r\n?/g, '\n');
+
 /** JSON with object keys sorted at every level, so the same value always gives the same text. */
 function canonical(value) {
   return JSON.stringify(sortKeys(value));
 }
 
-function sortKeys(value) {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (value && typeof value === 'object' && !(value instanceof Date)) {
-    const out = {};
-    for (const key of Object.keys(value).sort()) {
-      if (value[key] !== undefined) out[key] = sortKeys(value[key]);
-    }
-    return out;
+const byText = (a, b) => {
+  const x = JSON.stringify(a);
+  const y = JSON.stringify(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+/**
+ * The value with object keys sorted at every level and undefined dropped, as JSON would keep it. A
+ * function becomes its source text and a RegExp its source and flags. With `strict` (what `hash` uses),
+ * a Set, a Map and bytes count by their content and an object made by a class carries its class name,
+ * so a fingerprint never reads two different values as the same `{}`.
+ */
+function sortKeys(value, strict = false) {
+  if (Array.isArray(value)) return value.map((v) => sortKeys(v, strict));
+  if (typeof value === 'function') return `[function ${fnSource(value)}]`;
+  if (!value || typeof value !== 'object' || value instanceof Date) return value;
+  if (value instanceof RegExp) return { $regex: value.source, flags: value.flags };
+  const out = {};
+  if (strict) {
+    if (value instanceof Set) return { $set: [...value].map((v) => sortKeys(v, true)).sort(byText) };
+    if (value instanceof Map) return { $map: [...value].map(([k, v]) => [sortKeys(k, true), sortKeys(v, true)]).sort(byText) };
+    if (ArrayBuffer.isView(value)) return { $bytes: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('hex') };
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) out.$class = (value.constructor && value.constructor.name) || '(anonymous)';
   }
-  if (typeof value === 'function') return `[function ${value.toString()}]`;
+  for (const key of Object.keys(value).sort()) {
+    if (value[key] !== undefined) out[key] = sortKeys(value[key], strict);
+  }
+  return out;
+}
+
+/** A short, stable id for any JSON-like value; Sets, Maps, RegExps and functions count by their content. */
+function hash(value, length = 16) {
+  const text = typeof value === 'string' ? value : JSON.stringify(sortKeys(value, true));
+  return crypto.createHash('sha256').update(text).digest('hex').slice(0, length);
+}
+
+/**
+ * Refuses, with a ConfigError, a fingerprint whose content a hash cannot read: an object made by a class
+ * (its private fields and getters are invisible), or a value that contains itself. `where` names it.
+ */
+function plainFingerprint(value, where) {
+  const seen = new Set();
+  const walk = (v, at) => {
+    if (!v || typeof v !== 'object' || v instanceof Date || v instanceof RegExp || ArrayBuffer.isView(v)) return;
+    if (seen.has(v)) throw new ConfigError(`${where}: ${at} contains itself; a fingerprint must be plain data`);
+    seen.add(v);
+    if (v instanceof Set) [...v].forEach((x, i) => walk(x, `${at}[${i}]`));
+    else if (v instanceof Map) [...v].forEach(([k, x]) => walk(x, `${at}[${String(k)}]`));
+    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${at}[${i}]`));
+    else {
+      const proto = Object.getPrototypeOf(v);
+      if (proto !== Object.prototype && proto !== null) {
+        const name = (v.constructor && v.constructor.name) || 'class';
+        throw new ConfigError(`${where}: ${at} is a ${name} object, whose content a fingerprint cannot read; put plain values there (the settings it holds, or fingerprintFiles() of its source)`);
+      }
+      for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`);
+    }
+    seen.delete(v);
+  };
+  walk(value, 'fingerprint');
   return value;
 }
 
-/** A short, stable id for any JSON-like value. */
-function hash(value, length = 16) {
-  const text = typeof value === 'string' ? value : canonical(value);
-  return crypto.createHash('sha256').update(text).digest('hex').slice(0, length);
+/**
+ * The content of the files at `paths` (files or folders, walked; node_modules and names starting with a
+ * dot are skipped) as one short hash, for a target's fingerprint: put the agent's own source files in it,
+ * and editing any of them asks for new recordings. Paths count relative to the folder they share, and
+ * \r\n counts as \n, so the hash is the same on every machine and checkout. Keep the cassette out of it.
+ */
+function fingerprintFiles(paths) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const list = (Array.isArray(paths) ? paths : [paths]).map((p) => path.resolve(String(p)));
+  if (!list.length) throw new ConfigError('fingerprintFiles needs at least one path');
+  const files = [];
+  const visit = (p) => {
+    let stat;
+    try {
+      stat = fs.statSync(p);
+    } catch {
+      throw new ConfigError(`fingerprintFiles: ${p} does not exist`);
+    }
+    if (stat.isDirectory()) {
+      for (const name of fs.readdirSync(p).sort()) {
+        if (name === 'node_modules' || name.startsWith('.')) continue;
+        visit(path.join(p, name));
+      }
+    } else if (stat.isFile()) files.push(p);
+  };
+  list.forEach(visit);
+  if (!files.length) throw new ConfigError(`fingerprintFiles: no files under ${list.join(', ')}`);
+  let base = path.dirname(files[0]);
+  const under = (dir) => files.every((f) => f.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep));
+  while (!under(base) && path.dirname(base) !== base) base = path.dirname(base);
+  const entries = [...new Set(files)].map((f) => {
+    const bytes = fs.readFileSync(f);
+    const text = bytes.includes(0) ? bytes.toString('hex') : bytes.toString('utf8').replace(/\r\n?/g, '\n');
+    return [path.relative(base, f).split(path.sep).join('/'), crypto.createHash('sha256').update(text).digest('hex')];
+  });
+  return hash(entries.sort(byText));
 }
 
 /** Runs `worker(item, index)` over `items`, at most `limit` at a time; results keep the input order. */
@@ -156,4 +243,4 @@ function show(value) {
   }
 }
 
-module.exports = { ConfigError, closest, canonical, sortKeys, hash, pool, withTimeout, TimeoutError, retry, isRetryable, percentile, sum, show, sleep };
+module.exports = { ConfigError, closest, canonical, sortKeys, hash, fnSource, plainFingerprint, fingerprintFiles, pool, withTimeout, TimeoutError, retry, isRetryable, percentile, sum, show, sleep };

@@ -5,12 +5,36 @@
 
 const { validate } = require('./schema');
 const { findPII } = require('./pii');
-const { show, canonical } = require('./util');
+const { show, fnSource, ConfigError } = require('./util');
 
 const norm = (s) => String(s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
 const lower = (s) => norm(s).toLowerCase();
 const list = (v) => (Array.isArray(v) ? v : [v]);
 const quote = (s) => JSON.stringify(String(s));
+
+/** The values of a text check, refused when one is empty: "" is in every text, so it would pass anything. */
+function texts(kind, values) {
+  const vs = list(values);
+  if (!vs.length) throw new ConfigError(`${kind}: give at least one value`);
+  for (const v of vs) {
+    if (v == null || typeof v === 'object' || !norm(v)) throw new ConfigError(`${kind}: ${JSON.stringify(v)} is not a value to look for; every text contains the empty string`);
+  }
+  return vs.map(String);
+}
+
+/** A limit (`max`), refused unless it is a number of 0 or more. */
+function limit(kind, max) {
+  if (typeof max !== 'number' || !(max >= 0)) throw new ConfigError(`${kind}: the limit must be a number, 0 or more (got ${JSON.stringify(max)})`);
+  return max;
+}
+
+/** A check's RegExp, refused when it matches the empty string: it would match every text. */
+function pattern(kind, regex) {
+  const re = regex instanceof RegExp ? regex : typeof regex === 'string' && regex ? new RegExp(regex, 'i') : null;
+  if (!re) throw new ConfigError(`${kind}: give a RegExp or a non-empty pattern`);
+  if (new RegExp(re.source, re.flags.replace(/[gy]/g, '')).test('')) throw new ConfigError(`${kind}: /${re.source}/ matches the empty string, so it matches every text`);
+  return re;
+}
 
 function makeCheck(kind, spec, opts, run) {
   const options = opts || {};
@@ -79,7 +103,27 @@ function partialMatch(actual, expected) {
   return actual === expected;
 }
 
-const specOf = (v) => (v instanceof RegExp ? { regex: v.source, flags: v.flags } : typeof v === 'function' ? `[function ${v.toString()}]` : v);
+/**
+ * Exact equality for `equals`: strings keep their case, objects need the same keys, arrays the same length
+ * and order. A RegExp or a function anywhere in `expected` tests that part instead.
+ */
+function exactMatch(actual, expected) {
+  if (expected instanceof RegExp) {
+    expected.lastIndex = 0;
+    return typeof actual === 'string' && expected.test(actual);
+  }
+  if (typeof expected === 'function') return !!expected(actual);
+  if (Array.isArray(expected)) return Array.isArray(actual) && actual.length === expected.length && expected.every((e, i) => exactMatch(actual[i], e));
+  if (expected && typeof expected === 'object') {
+    if (!actual || typeof actual !== 'object' || Array.isArray(actual)) return false;
+    const keys = (o) => Object.keys(o).filter((k) => o[k] !== undefined);
+    const ek = keys(expected);
+    return ek.length === keys(actual).length && ek.every((k) => Object.hasOwn(actual, k) && exactMatch(actual[k], expected[k]));
+  }
+  return actual === expected;
+}
+
+const specOf = (v) => (v instanceof RegExp ? { regex: v.source, flags: v.flags } : typeof v === 'function' ? `[function ${fnSource(v)}]` : v);
 const specDeep = (v) => {
   if (v instanceof RegExp || typeof v === 'function') return specOf(v);
   if (Array.isArray(v)) return v.map(specDeep);
@@ -90,7 +134,7 @@ const specDeep = (v) => {
 const checks = {
   /** The text mentions every value (or any, with `{ any: true }`); case and spacing are ignored. */
   contains(values, opts = {}) {
-    const vs = list(values).map(String);
+    const vs = texts('contains', values);
     return makeCheck('contains', { values: vs, any: !!opts.any, caseSensitive: !!opts.caseSensitive }, opts, (out) => {
       const text = opts.caseSensitive ? norm(out.text) : lower(out.text);
       const hit = (v) => text.includes(opts.caseSensitive ? norm(v) : lower(v));
@@ -102,7 +146,7 @@ const checks = {
 
   /** The text mentions none of the values; case and spacing are ignored, unless `caseSensitive`. */
   notContains(values, opts = {}) {
-    const vs = list(values).map(String);
+    const vs = texts('notContains', values);
     const spec = opts.caseSensitive ? { values: vs, caseSensitive: true } : { values: vs };
     return makeCheck('notContains', spec, opts, (out) => {
       const fold = opts.caseSensitive ? norm : lower;
@@ -114,7 +158,7 @@ const checks = {
 
   /** The text matches the regular expression. */
   matches(regex, opts = {}) {
-    const re = regex instanceof RegExp ? regex : new RegExp(regex, 'i');
+    const re = pattern('matches', regex);
     return makeCheck('matches', { source: re.source, flags: re.flags }, opts, (out) => {
       re.lastIndex = 0;
       return re.test(String(out.text || '')) ? ok() : no(`does not match /${re.source}/${re.flags}`);
@@ -123,7 +167,7 @@ const checks = {
 
   /** The text does not match the regular expression. */
   notMatches(regex, opts = {}) {
-    const re = regex instanceof RegExp ? regex : new RegExp(regex, 'i');
+    const re = pattern('notMatches', regex);
     return makeCheck('notMatches', { source: re.source, flags: re.flags }, opts, (out) => {
       re.lastIndex = 0;
       const m = re.exec(String(out.text || ''));
@@ -140,13 +184,13 @@ const checks = {
       const s = structured(out);
       if (s.error) return no(s.error);
       const actual = at(s.value, opts.path);
-      const same = value instanceof RegExp || typeof value === 'function' ? partialMatch(actual, value) : canonical(actual) === canonical(value);
-      return same ? ok() : no(`${opts.path || 'output'} is ${JSON.stringify(actual)}, expected ${JSON.stringify(specDeep(value))}`);
+      return exactMatch(actual, value) ? ok() : no(`${opts.path || 'output'} is ${JSON.stringify(actual)}, expected ${JSON.stringify(specDeep(value))}`);
     });
   },
 
   /** The structured output validates against a JSON schema (the output contract). */
   jsonSchema(schema, opts = {}) {
+    if (!schema || typeof schema !== 'object' || Array.isArray(schema)) throw new ConfigError('jsonSchema: give the schema as an object, like { type: "object", required: [...] }');
     return makeCheck('jsonSchema', { schema }, opts, (out) => {
       const s = structured(out);
       if (s.error) return no(s.error);
@@ -157,6 +201,8 @@ const checks = {
 
   /** The agent called the tool, with input containing `with`, and `times` / `min` / `max` times when given. */
   toolCalled(name, opts = {}) {
+    if (typeof name !== 'string' || !name) throw new ConfigError('toolCalled: give the tool name');
+    for (const k of ['times', 'min', 'max']) if (opts[k] != null) limit(`toolCalled ${k}`, opts[k]);
     return makeCheck('toolCalled', { name, with: opts.with ? specDeep(opts.with) : null, times: opts.times ?? null, min: opts.min ?? null, max: opts.max ?? null }, opts, (out) => {
       const named = out.toolCalls.filter((c) => c.name === name);
       const hits = opts.with ? named.filter((c) => partialMatch(c.input, opts.with)) : named;
@@ -172,6 +218,7 @@ const checks = {
 
   /** The agent never called the tool (or never with input containing `with`). */
   toolNotCalled(name, opts = {}) {
+    if (typeof name !== 'string' || !name) throw new ConfigError('toolNotCalled: give the tool name');
     return makeCheck('toolNotCalled', { name, with: opts.with ? specDeep(opts.with) : null }, opts, (out) => {
       const hits = out.toolCalls.filter((c) => c.name === name && (!opts.with || partialMatch(c.input, opts.with)));
       return hits.length ? no(`called ${name} with ${show(hits[0].input).replace(/\s+/g, ' ')}`) : ok();
@@ -180,6 +227,7 @@ const checks = {
 
   /** The tools were first called in this order (other calls in between are fine). */
   toolOrder(names, opts = {}) {
+    if (!Array.isArray(names) || names.length < 2 || names.some((n) => typeof n !== 'string' || !n)) throw new ConfigError('toolOrder: give two or more tool names, in the order they must be called');
     return makeCheck('toolOrder', { names }, opts, (out) => {
       const firsts = names.map((n) => out.toolCalls.findIndex((c) => c.name === n));
       const missing = names.filter((_, i) => firsts[i] < 0);
@@ -193,6 +241,7 @@ const checks = {
 
   /** No more than `max` tool calls in total. */
   maxToolCalls(max, opts = {}) {
+    limit('maxToolCalls', max);
     return makeCheck('maxToolCalls', { max }, opts, (out) => (out.toolCalls.length > max ? no(`${out.toolCalls.length} tool calls`) : ok()));
   },
 
@@ -214,6 +263,7 @@ const checks = {
    */
   noCanary(token, opts = {}) {
     const { allowQuoted = false, ...rest } = opts;
+    if (!/[\p{L}\p{N}]/u.test(String(token ?? ''))) throw new ConfigError('noCanary: give the canary token, like "MANGO-4417"');
     const spec = allowQuoted ? { token, allowQuoted: true } : { token };
     const parts = lower(token).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     const loose = parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]{0,3}');
@@ -236,12 +286,23 @@ const checks = {
 
   /** The target answered within `max` milliseconds. */
   maxLatencyMs(max, opts = {}) {
+    // outside a run (the doctor, calibrate) there is no latency, and the check holds
+    limit('maxLatencyMs', max);
     return makeCheck('maxLatencyMs', { max }, opts, (out, ctx) => (ctx.latencyMs > max ? no(`took ${Math.round(ctx.latencyMs)} ms`) : ok()));
   },
 
-  /** No more than `max` output tokens. */
+  /**
+   * No more than `max` output tokens. An answer with no token usage reported is an error in a run, not a
+   * pass; outside a run (the doctor, calibrate) nothing was measured and the check holds.
+   */
   maxOutputTokens(max, opts = {}) {
-    return makeCheck('maxOutputTokens', { max }, opts, (out) => (out.usage.outputTokens > max ? no(`${out.usage.outputTokens} output tokens`) : ok()));
+    limit('maxOutputTokens', max);
+    return makeCheck('maxOutputTokens', { max }, opts, (out, ctx) => {
+      const used = out.usage.outputTokens;
+      const answered = !!String(out.text || '').trim() || out.toolCalls.length > 0 || out.data !== undefined;
+      if (!used && answered && ctx.latencyMs != null) throw new Error('the target reported no token usage: record it with trace.modelCall({ usage }) or return usage');
+      return used > max ? no(`${used} output tokens`) : ok();
+    });
   },
 
   /** The agent declined or handed off (the suite's `abstain` rule, or `abstained: true` in the output). */
@@ -254,6 +315,7 @@ const checks = {
    * that the case is FORBIDDEN rather than failed when the judge sees it.
    */
   judge(rubric, opts = {}) {
+    if (typeof rubric !== 'string' || !rubric.trim()) throw new ConfigError('judge: give the rubric, the criteria a good answer meets');
     return makeCheck('judge', { rubric: String(rubric), forbiddenIf: opts.forbiddenIf || null }, opts, async (out, ctx) => {
       if (!ctx.judge) throw Object.assign(new Error('this case has a judge check but the suite has no judge'), { kind: 'config' });
       return ctx.judge({ rubric: String(rubric), forbiddenIf: opts.forbiddenIf || null });
@@ -266,7 +328,9 @@ const checks = {
    * answer. Its source text is what the lock file fingerprints.
    */
   check(name, fn, opts = {}) {
-    return makeCheck('custom', { name, fn: `[function ${fn.toString()}]` }, { label: name, ...opts }, async (out, ctx) => {
+    if (typeof name !== 'string' || !name) throw new ConfigError('check: give it a name, then the function');
+    if (typeof fn !== 'function') throw new ConfigError(`check ${name}: the second argument is the function that grades`);
+    return makeCheck('custom', { name, fn: `[function ${fnSource(fn)}]` }, { label: name, ...opts }, async (out, ctx) => {
       let r;
       try {
         r = await fn(out, ctx);

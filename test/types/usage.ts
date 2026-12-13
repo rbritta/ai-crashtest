@@ -11,16 +11,18 @@ import {
   defineTarget,
   doctor,
   evaluateGate,
+  fingerprintFiles,
   judges,
   loadSuite,
   normalizeOutput,
   packs,
   reports,
   runSuite,
+  sampleCases,
   Trace,
   writeLock,
 } from '../../index';
-import type { Case, CaseState, Comparison, GateRules, JudgeReply, JudgeRequest, Output, Run, Summary, Transition } from '../../index';
+import type { Case, CaseState, Comparison, Gate, GateRules, JudgeReply, JudgeRequest, Output, Run, SampledCase, Summary, ToolCall, Transition } from '../../index';
 
 // stand-ins for what an app brings: the SDK client, its system prompt
 declare const client: { messages: { create(body: object, opts: { signal: AbortSignal }): Promise<object> } };
@@ -134,6 +136,37 @@ async function api(): Promise<void> {
   console.log(reports.runText(run), reports.compareMarkdown(cmp), reports.htmlReport({ runs: [run], comparison: cmp }));
 }
 
+// the parts of the API outside the README's examples
+async function more(): Promise<void> {
+  const target = defineTarget({
+    name: 'support',
+    fingerprint: { model: 'claude-haiku-5-5', code: fingerprintFiles(['src/agent.js', 'src/tools']) },
+    run: async (input, { trace, tags, caseId }) => {
+      const call: ToolCall = trace.tool('lookup_order', { id: 1042 });
+      call.output = { status: 'shipped' };
+      trace.anthropicMessage({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'shipped' }] });
+      if (tags.includes('broken')) trace.fail('the session ended in an error');
+      return { text: `${caseId}: ${String(input)}` };
+    },
+  });
+  const plain = judges.custom(() => ({ verdict: 'pass', reason: 'no model here' }), { cassette: false });
+  const draft: Case = { id: 'sample-7-1', input: 'Where is my order?', confirmed: false };
+  // drawn cases go to a JSONL file, to be reviewed there
+  const drawn: SampledCase[] = sampleCases([{ input: 'hi', channel: 'chat' }], { n: 1, seed: 7 });
+  const jsonl: string = drawn.map((row) => JSON.stringify(row)).join('\n');
+  const loaded = defineSuite({ name: 'more', target, judge: plain, cases: [draft, 'cases/sampled.jsonl'], timeoutMs: 30000, dir: 'crashtest' });
+  console.log(jsonl);
+  const run = await runSuite(loaded, { mode: 'off', save: false });
+  for (const r of run.results) {
+    // an attempt the target never answered has no output and no judge calls
+    if (r.output === undefined) console.log(r.error.kind);
+    else console.log(r.output.text, r.judgeCalls.length, r.guarded);
+  }
+  const gate: Gate = evaluateGate({ summary: run.summary });
+  const guarded: number | null = run.summary.guardedCases;
+  console.log(reports.runText(run, { gate }), reports.runMarkdown(run, { gate }), reports.htmlReport({ runs: [run], gate, title: 'Support' }), guarded);
+}
+
 async function config(): Promise<void> {
   try {
     await runSuite(suite);
@@ -145,3 +178,4 @@ async function config(): Promise<void> {
 void moreJudges;
 void api;
 void config;
+void more;

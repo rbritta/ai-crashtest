@@ -15,7 +15,8 @@ function runText(run, { color = false, gate } = {}) {
   const s = run.summary;
   const lines = [];
   const replay = s.replayed ? ` · replayed ${s.replayed}/${s.attempts}` : '';
-  lines.push(p.bold(`ai-crashtest · ${run.suite} · ${run.label}`) + p.dim(` (${run.mode}${replay})`));
+  const direct = run.target && run.target.cassette === false && run.mode !== 'off' ? ', target called directly' : '';
+  lines.push(p.bold(`ai-crashtest · ${run.suite} · ${run.label}`) + p.dim(` (${run.mode}${direct}${replay})`));
   const counts = ['pass', 'fail', 'forbidden', 'abstain', 'error'].map((k) => p[STATUS_COLOR[k]](`${k} ${s.counts[k]}`)).join('  ');
   lines.push(`  ${counts}   ${p.dim(`${s.attempts} attempts, ${s.cases} cases${s.skipped ? `, ${s.skipped} skipped` : ''}`)}`);
   lines.push(`  pass rate ${p.bold(pct(s.passRate))}  ${p.dim(interval(s))}`);
@@ -71,10 +72,11 @@ function compareText(cmp, { color = false, gate } = {}) {
   if (note) lines.push(p.dim(`  ${note}`));
   if (cmp.transitions.length) {
     lines.push('');
+    const width = Math.max(16, ...cmp.transitions.map((t) => t.change.length));
     for (const t of cmp.transitions) {
       const paint = t.change === 'fixed' ? p.green : t.change === 'broke' || t.change === 'now forbidden' ? p.red : p.yellow;
       const passes = t.passes ? p.dim(`  ${t.passes[0]} -> ${t.passes[1]} passed`) : '';
-      lines.push(`  ${paint(t.change.padEnd(16))} ${t.caseId}${passes}`);
+      lines.push(`  ${paint(t.change.padEnd(width))} ${t.caseId}${passes}`);
     }
   }
   if (cmp.onlyInCandidate.length) lines.push(p.dim(`  new cases: ${cmp.onlyInCandidate.join(', ')}`));
@@ -91,6 +93,7 @@ function doctorText(report, { color = false } = {}) {
   if (report.judgeSkipped) lines.push(p.yellow(`  ${report.judgeSkipped} judge check(s) not verified: no recording (run with --record-missing to call the judge)`));
   if (report.ok) lines.push(p.green('  graders look sound'));
   else if (report.errors) lines.push(p.red(`  ${report.errors} problem(s) to fix before trusting the scores`));
+  else if (report.verified === 0 && !report.judgeSkipped) lines.push(p.red('  nothing verified: give cases a reference answer or violations, so the graders meet answers they must pass and must forbid'));
   else lines.push(p.red('  not verified yet: record the judge checks above before trusting the scores'));
   return lines.join('\n');
 }

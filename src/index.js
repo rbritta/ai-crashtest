@@ -15,6 +15,7 @@ const { sampleCases } = require('./sample');
 const { writeLock, checkLock, caseFingerprint } = require('./lock');
 const { Cassette } = require('./cassette');
 const { findPII } = require('./pii');
+const { fingerprintFiles } = require('./util');
 const { validate } = require('./schema');
 const { runText, compareText, doctorText, calibrateText } = require('./report/text');
 const { runMarkdown, compareMarkdown } = require('./report/markdown');
@@ -46,6 +47,7 @@ module.exports = {
   caseFingerprint,
   Cassette,
   findPII,
+  fingerprintFiles,
   validateSchema: validate,
   ConfigError,
   reports: { runText, compareText, doctorText, calibrateText, runMarkdown, compareMarkdown, htmlReport },

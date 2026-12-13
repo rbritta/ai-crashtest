@@ -79,5 +79,5 @@ test('comparison reports: full labels, baseline and candidate for equal labels, 
   assert.match(compareText(compareRuns(a, fixed)), /fixed +pipe {2}0\/1 -> 1\/1 passed/);
   const fewer = { ...b, results: b.results.filter((r) => r.caseId !== 'pipe') };
   assert.match(compareMarkdown(compareRuns(a, fewer)), /\*\*Not run, but in the baseline:\*\* `pipe`/);
-  assert.match(runText(a), /forbidden 0 of 2 attempts; 95% bound/);
+  assert.match(runText(a), /forbidden 0 of 2 attempts; no case has a forbidden check/);
 });

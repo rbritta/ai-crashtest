@@ -45,7 +45,7 @@ passes the gate. It is not perfect, and the report says so: it still asks twice 
 and once it ignored a request for a discount that does not exist instead of saying there is none.</p>
 <p>Read the numbers as a demonstration, not a benchmark. v2 and v3 were written after reading the failures of
 the version before on these same cases, so their gains are measured on the cases they were tuned against. With
-24 cases, only a change of about ${Math.round(comparison.detectableChange * 100)} points can be told from noise:
+24 cases, only a change of about ${Math.round(comparison.detectableChange * 100)} points (estimated from the v2 to v3 comparison) can be told from noise:
 v2 to v3 is not one, and v3 passes the gate because it has no forbidden result. The judge runs on the same
 model as the assistant, which tends to favor its answers; grading the recordings with a different judge is
 still to do.</p>

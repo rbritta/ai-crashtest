@@ -7,7 +7,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { hash } = require('./util');
+const { hash, fnSource } = require('./util');
 
 /** The fingerprint of what a case asks and what counts as right. */
 function caseFingerprint(c) {
@@ -19,7 +19,7 @@ function caseFingerprint(c) {
 }
 
 /** The fingerprint of the suite-wide grading rules: today, the abstain rule. */
-const gradingFingerprint = ({ abstain } = {}) => ({ abstain: typeof abstain === 'function' ? hash(abstain.toString()) : null });
+const gradingFingerprint = ({ abstain } = {}) => ({ abstain: typeof abstain === 'function' ? hash(fnSource(abstain)) : null });
 
 function readLock(file) {
   if (!file || !fs.existsSync(file)) return null;

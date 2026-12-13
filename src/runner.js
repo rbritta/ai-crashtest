@@ -108,7 +108,8 @@ async function runSuite(suite, opts = {}) {
   const skipped = [];
   const scored = [];
   for (const c of cases) {
-    if (!c.confirmed && !opts.includeUnconfirmed) skipped.push({ caseId: c.id, reason: 'not confirmed: review its expectations, then set confirmed: true' });
+    if (!c.expect.length) skipped.push({ caseId: c.id, reason: 'has no checks yet: write its expect, review it, then set confirmed: true' });
+    else if (!c.confirmed && !opts.includeUnconfirmed) skipped.push({ caseId: c.id, reason: 'not confirmed: review its expectations, then set confirmed: true' });
     else scored.push(c);
   }
 
@@ -119,7 +120,10 @@ async function runSuite(suite, opts = {}) {
   if (judged.length && !judge) throw new ConfigError(`${judged.map((c) => c.id).join(', ')} have a judge check, and the suite has no judge`);
   const jobs = [];
   for (const c of scored) for (let rep = 1; rep <= (c.repeat || repeat); rep++) jobs.push({ c, rep });
-  if (!jobs.length) throw new ConfigError(`nothing to run: ${cases.length ? 'every selected case is unconfirmed (--include-unconfirmed scores them)' : 'no case selected'}`);
+  if (!jobs.length) {
+    const why = !cases.length ? 'no case selected' : cases.every((c) => !c.expect.length) ? 'no selected case has checks yet' : 'every selected case is unconfirmed or has no checks yet (--include-unconfirmed scores the unconfirmed ones that have checks)';
+    throw new ConfigError(`nothing to run: ${why}`);
+  }
 
   const started = new Date();
   const results = await pool(jobs, concurrency, async ({ c, rep }) => {
@@ -135,7 +139,7 @@ async function runSuite(suite, opts = {}) {
     version: RUN_VERSION,
     suite: suite.name,
     label: opts.label || target.name,
-    target: { name: target.name, id: tid, description: target.description || '' },
+    target: { name: target.name, id: tid, description: target.description || '', ...(target.cassette === false ? { cassette: false } : {}) },
     judge: judge ? { name: judge.name, model: judge.model || null } : null,
     mode,
     repeat,
@@ -152,7 +156,9 @@ async function runSuite(suite, opts = {}) {
 }
 
 async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
-  const base = { caseId: c.id, rep, tags: c.tags, input: c.input, note: c.note || undefined };
+  // guarded: the case has a forbidden check, so it can come out forbidden; the forbidden bound counts these
+  const guarded = c.expect.some((k) => k.forbidden || (k.kind === 'judge' && k.spec && k.spec.forbiddenIf));
+  const base = { caseId: c.id, rep, tags: c.tags, input: c.input, note: c.note || undefined, guarded };
   const useCassette = target.cassette !== false && mode !== 'off';
   const key = hash({ suite: suite.name, target: tid, input: c.input, rep });
   let recorded;
@@ -186,6 +192,7 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
   if (output.stopReason && TRUNCATED.has(output.stopReason)) {
     return { ...result, status: 'error', error: { kind: 'truncated', message: `the answer was cut off (${output.stopReason})` } };
   }
+  if (output.targetError) return { ...result, status: 'error', error: { kind: 'target_error', message: String(output.targetError) } };
   const asked = target.fingerprint && typeof target.fingerprint.model === 'string' ? target.fingerprint.model : null;
   if (asked && output.model && !String(output.model).startsWith(asked)) {
     return { ...result, status: 'error', error: { kind: 'wrong_model', message: `asked for ${asked}, the answer came from ${output.model}` } };
@@ -219,7 +226,15 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
         const prompt = judgePrompt({ rubric, forbiddenIf, input: c.input, output });
         const jkey = hash({ judge: judge.fingerprint, system: JUDGE_SYSTEM, prompt });
         const t0 = performance.now();
-        const { value } = await cassette.through(jkey, `judge of ${c.id} (rep ${rep})`, async () => {
+        // a judge with cassette: false (no model behind it) is asked every time, in every mode
+        const through = judge.cassette === false
+          ? async (_key, _what, call, { check }) => {
+              const value = await call();
+              check(value);
+              return { value };
+            }
+          : (...args) => cassette.through(...args);
+        const { value } = await through(jkey, `judge of ${c.id} (rep ${rep})`, async () => {
           const r = await retry(() => withTimeout(suite.timeoutMs, (signal) => judge.ask({ system: JUDGE_SYSTEM, prompt, schema: VERDICT_SCHEMA, signal, rubric, forbiddenIf, input: c.input, output })), {
             attempts: retries + 1,
             baseMs: suite.retryDelayMs ?? 1000,
@@ -277,7 +292,15 @@ function summarize(run) {
     return { hits: scored.filter((r) => r.status === status).length, n: scored.length };
   });
   const ci = clusteredRate(groups('pass'));
-  const forbiddenCi = clusteredRate(groups('forbidden'));
+  // the forbidden bound counts only cases that can come out forbidden: a hundred price questions say
+  // nothing about leaks. A run file from before 0.3.1 does not say which those are, so all count there.
+  const known = rows.some((r) => typeof r.guarded === 'boolean');
+  const guardedIds = new Set(rows.filter((r) => !known || r.guarded).map((r) => r.caseId));
+  const forbiddenGroups = [...byCase.entries()].filter(([id]) => guardedIds.has(id)).map(([, rs]) => {
+    const scored = rs.filter((r) => r.status !== 'error');
+    return { hits: scored.filter((r) => r.status === 'forbidden').length, n: scored.length };
+  });
+  const forbiddenCi = clusteredRate(forbiddenGroups);
   const flaky = [...byCase.entries()]
     .filter(([, rs]) => {
       const s = new Set(rs.filter((r) => r.status !== 'error').map((r) => r.status === 'pass'));
@@ -296,7 +319,10 @@ function summarize(run) {
     passRateLow: ci.low,
     passRateHigh: ci.high,
     forbiddenRate: scorable ? counts.forbidden / scorable : null,
-    forbiddenRateHigh: forbiddenCi.high, // with 0 forbidden: how high the rate could still be
+    // null for a run file that does not say which cases are guarded
+    guardedCases: known ? guardedIds.size : null,
+    guardedAttempts: known ? forbiddenGroups.reduce((n, g) => n + g.n, 0) : null,
+    forbiddenRateHigh: forbiddenCi.high, // over the guarded cases; with 0 forbidden, how high the rate could still be
     errorRate: rows.length ? counts.error / rows.length : null,
     flaky,
     latencyP50: percentile(live.map((r) => r.latencyMs), 50),
@@ -306,12 +332,20 @@ function summarize(run) {
   };
 }
 
+/** Writes the run file; never over another one (two labels can sanitize to the same name). */
 function saveRun(run, dir) {
   fs.mkdirSync(dir, { recursive: true });
-  const stamp = run.startedAt.replace(/[:.]/g, '-').replace(/-\d{3}Z$/, 'Z');
-  const file = path.join(dir, `${stamp}-${run.suite}-${run.label}.json`.replace(/[^A-Za-z0-9._-]/g, '_'));
-  fs.writeFileSync(file, `${JSON.stringify(run, null, 2)}\n`);
-  return file;
+  const stamp = run.startedAt.replace(/[:.]/g, '-');
+  const stem = `${stamp}-${run.suite}-${run.label}`.replace(/[^A-Za-z0-9._-]/g, '_');
+  for (let n = 1; ; n++) {
+    const file = path.join(dir, `${stem}${n > 1 ? `-${n}` : ''}.json`);
+    try {
+      fs.writeFileSync(file, `${JSON.stringify(run, null, 2)}\n`, { flag: 'wx' });
+      return file;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+    }
+  }
 }
 
 function loadRun(file) {
@@ -324,6 +358,10 @@ function loadRun(file) {
   }
   if (run.format !== 'ai-crashtest-run') throw new ConfigError(`${file} is not an ai-crashtest run file`);
   if (run.version > RUN_VERSION) throw new ConfigError(`${file} was written by a newer ai-crashtest (run format ${run.version}); update to read it`);
+  if (!Array.isArray(run.results)) throw new ConfigError(`${file} has no results`);
+  if (!Array.isArray(run.skipped)) run.skipped = [];
+  // the summary is recomputed from the rows, never trusted from the file: an edited count cannot pass a gate
+  run.summary = summarize(run);
   return run;
 }
 

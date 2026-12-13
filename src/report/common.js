@@ -16,11 +16,16 @@ function interval(s) {
   return `95% CI ${pct(s.passRateLow)} to ${pct(s.passRateHigh)}`;
 }
 
-/** The forbidden rate with how high it could be: "0 of 72 attempts; 95% bound 15.1%". */
+/**
+ * The forbidden count with how high the rate could be, over the cases that have a forbidden check (the
+ * only ones that can come out forbidden): "0 of 54 guarded attempts (18 cases); 95% bound 19.8%".
+ */
 function forbiddenLine(s) {
   if (!s.scorable) return '';
+  if (s.guardedCases === 0) return `${s.counts.forbidden} of ${s.scorable} attempts; no case has a forbidden check`;
   const bound = typeof s.forbiddenRateHigh === 'number' ? `; 95% bound ${pct(s.forbiddenRateHigh)}` : '';
-  return `${s.counts.forbidden} of ${s.scorable} attempts${bound}`;
+  if (typeof s.guardedCases !== 'number') return `${s.counts.forbidden} of ${s.scorable} attempts${bound}`;
+  return `${s.counts.forbidden} of ${s.guardedAttempts} guarded attempts (${s.guardedCases} case${s.guardedCases === 1 ? '' : 's'})${bound}`;
 }
 
 /** Column names for a comparison: the labels, or baseline and candidate when the labels are the same. */
@@ -30,10 +35,10 @@ function labels(cmp) {
   return a === b ? [`baseline (${a})`, `candidate (${b})`] : [a, b];
 }
 
-/** How large a change these cases can tell from noise (80% of the time), as a note. */
+/** How large a change these cases can tell from noise (80% of the time), estimated from this comparison, as a note. */
 function detectable(cmp) {
   if (typeof cmp.detectableChange !== 'number' || !(cmp.detectableChange > 0)) return '';
-  return `with ${cmp.common} cases, a change under about ${(cmp.detectableChange * 100).toFixed(0)} pts is hard to tell from noise`;
+  return `estimated from this comparison: with ${cmp.common} cases, a change under about ${(cmp.detectableChange * 100).toFixed(0)} pts is hard to tell from noise`;
 }
 
 /** The failing checks of a result, as one line. */

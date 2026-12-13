@@ -16,7 +16,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { canonical } = require('./util');
+const { canonical, ConfigError } = require('./util');
 
 const MODES = ['replay', 'record', 'fill', 'live', 'off'];
 
@@ -31,7 +31,7 @@ class CassetteMiss extends Error {
 class Cassette {
   /** `file` may not exist yet; it is created on the first save. */
   constructor(file, { mode = 'replay' } = {}) {
-    if (!MODES.includes(mode)) throw new Error(`unknown cassette mode "${mode}"; use ${MODES.join(', ')}`);
+    if (!MODES.includes(mode)) throw new ConfigError(`unknown mode "${mode}"; use ${MODES.join(', ')}`);
     this.file = file;
     this.mode = mode;
     this.entries = readEntries(file);

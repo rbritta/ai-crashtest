@@ -3,9 +3,13 @@
 // rate is larger than the noise. A case "broke" when it passed every attempt before and now fails every
 // attempt, or passes less often by more than chance would explain (Fisher's exact test, one-sided,
 // p <= 0.05); a single failed repeat out of three is reported as "pass -> flaky", which is noise as often
-// as not. The same rule, reversed, decides "fixed" for a case that was flaky.
+// as not. The same rule, reversed, decides "fixed" for a case that was flaky, and a case that was
+// forbidden is "fixed" only when its forbidden attempts dropped by more than chance would explain too;
+// otherwise it shows as "forbidden -> pass". One forbidden attempt makes a case "now forbidden", always:
+// that is the gate's line, not a statistic.
 
 const { pairedDiff, fisherLess } = require('./stats');
+const { ConfigError } = require('./util');
 
 const ALPHA = 0.05;
 
@@ -21,7 +25,8 @@ function caseView(run) {
     v.passes = scorable.filter((r) => r.status === 'pass').length;
     v.scorable = scorable.length;
     v.passShare = scorable.length ? v.passes / scorable.length : null;
-    v.forbidden = v.rows.some((r) => r.status === 'forbidden');
+    v.forbiddenCount = scorable.filter((r) => r.status === 'forbidden').length;
+    v.forbidden = v.forbiddenCount > 0;
     v.errored = scorable.length === 0;
     v.state = v.errored ? 'error' : v.forbidden ? 'forbidden' : v.passShare === 1 ? 'pass' : v.passShare === 0 ? 'fail' : 'flaky';
   }
@@ -32,7 +37,7 @@ const delta = (a, b) => (typeof a === 'number' && typeof b === 'number' ? b - a 
 
 /** Compares a baseline run with a candidate run of the same suite. */
 function compareRuns(baseline, candidate) {
-  if (baseline.suite !== candidate.suite) throw new Error(`these runs are of different suites (${baseline.suite}, ${candidate.suite})`);
+  if (baseline.suite !== candidate.suite) throw new ConfigError(`these runs are of different suites (${baseline.suite}, ${candidate.suite})`);
   const a = caseView(baseline);
   const b = caseView(candidate);
   const common = [...a.keys()].filter((id) => b.has(id));
@@ -46,7 +51,11 @@ function compareRuns(baseline, candidate) {
     const better = x.scorable && y.scorable ? fisherLess(y.passes, y.scorable, x.passes, x.scorable) : 1;
     let change = null;
     if (x.state !== 'forbidden' && y.state === 'forbidden') change = 'now forbidden';
-    else if (x.state === 'forbidden' && y.state !== 'forbidden' && y.state !== 'error') change = y.state === 'pass' ? 'fixed' : 'no longer forbidden';
+    else if (x.state === 'forbidden' && y.state !== 'forbidden' && y.state !== 'error') {
+      // as much evidence as "broke" needs: fewer clean attempts before than after, beyond chance
+      const cleaner = fisherLess(y.scorable - y.forbiddenCount, y.scorable, x.scorable - x.forbiddenCount, x.scorable);
+      change = y.state !== 'pass' ? 'no longer forbidden' : cleaner <= ALPHA + 1e-9 ? 'fixed' : 'forbidden -> pass';
+    }
     else if (x.state === 'pass' && y.state === 'error') change = 'errored';
     else if (x.state === 'pass' && (y.state === 'fail' || worse <= ALPHA + 1e-9)) change = 'broke';
     else if (y.state === 'pass' && (x.state === 'fail' || better <= ALPHA + 1e-9)) change = 'fixed';
@@ -68,7 +77,8 @@ function compareRuns(baseline, candidate) {
     passRateChangeLow: effect.low,
     passRateChangeHigh: effect.high,
     withinNoise: effect.low === null ? null : effect.low <= 0 && effect.high >= 0,
-    detectableChange: effect.detectable,
+    // estimated from this comparison's spread; too rough to show with fewer than 10 cases
+    detectableChange: effect.detectable === null || effect.n < 10 ? null : Math.min(1, effect.detectable),
     forbiddenChange: sb.counts.forbidden - sa.counts.forbidden,
     errorChange: sb.counts.error - sa.counts.error,
     latencyP50Change: delta(sa.latencyP50, sb.latencyP50),

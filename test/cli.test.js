@@ -27,9 +27,10 @@ module.exports = defineSuite({
   return path.join(dir, 'suite.js');
 }
 
+// an empty env by default: a test must never write to the real GITHUB_STEP_SUMMARY of the job running it
 function io() {
   const chunks = { out: '', err: '' };
-  return { chunks, stdout: { write: (s) => (chunks.out += s), isTTY: false }, stderr: { write: (s) => (chunks.err += s), isTTY: false } };
+  return { chunks, stdout: { write: (s) => (chunks.out += s), isTTY: false }, stderr: { write: (s) => (chunks.err += s), isTTY: false }, env: {} };
 }
 
 test('run: exit 0 when the gate passes, 1 when a forbidden result fails it; files are written', async () => {
@@ -134,7 +135,46 @@ test('run --out writes a run file to use as a baseline; recording flags do not m
   assert.match(s.chunks.out, /pass rate +100\.0% +100\.0%/);
   s = io();
   assert.equal(await main(['run', suite, '--record', '--record-missing'], { ...s, env: {} }), 2);
-  assert.match(s.chunks.err, /one of --record, --record-missing and --live/);
+  assert.match(s.chunks.err, /one of --record, --record-missing, --live and --mode/);
+});
+
+test('contradicting or misspelled options are refused with exit 2, never quietly resolved', async () => {
+  const dir = tmpDir();
+  const suite = writeSuite(dir, { hi: 'hello!', secret: 'I cannot share that.' });
+  for (const [args, message] of [
+    [['--mode', 'live', '--record'], /one of --record, --record-missing, --live and --mode/],
+    [['--mode', 'bogus'], /unknown mode "bogus"; use replay, record, fill, live, off/],
+    [['--strict-lock', '--no-lock'], /either --strict-lock or --no-lock/],
+    [['--allow-forbidden', '--max-forbidden', '3'], /either --allow-forbidden or --max-forbidden/],
+    [['--no-regressions=false'], /--no-regressions is a switch and takes no value/],
+    [['--max-forbiden', '0'], /unknown option --max-forbiden \(did you mean --max-forbidden\?\)/],
+  ]) {
+    const s = io();
+    assert.equal(await main(['run', suite, '--no-save', ...args], s), 2, args.join(' '));
+    assert.match(s.chunks.err, message);
+  }
+  // with no pass-rate rule, a passing gate says what it did not hold
+  const s = io();
+  assert.equal(await main(['run', suite, '--no-save'], s), 0);
+  assert.match(s.chunks.err, /the gate held forbidden results and errors only/);
+});
+
+test('a suite file that does not load is a configuration error, with its file and line', async () => {
+  const dir = tmpDir();
+  const bad = path.join(dir, 'broken.suite.js');
+  fs.writeFileSync(bad, "'use strict';\n\nconst x = ;\n");
+  let s = io();
+  assert.equal(await main(['run', bad, '--no-save'], s), 2);
+  assert.match(s.chunks.err, /broken\.suite\.js:3/);
+  assert.match(s.chunks.err, /Unexpected token/);
+  const throws = path.join(dir, 'throws.suite.js');
+  fs.writeFileSync(throws, "'use strict';\nconst cfg = undefined;\nmodule.exports = cfg.suite;\n");
+  s = io();
+  assert.equal(await main(['run', throws, '--no-save'], s), 2);
+  assert.match(s.chunks.err, /throws\.suite\.js:3/);
+  s = io();
+  assert.equal(await main(['run', path.join(dir, 'missing.suite.js'), '--no-save'], s), 2);
+  assert.match(s.chunks.err, /missing\.suite\.js does not exist/);
 });
 
 test('gate values are checked: a share is between 0 and 1, a limit is a whole number', async () => {

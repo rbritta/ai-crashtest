@@ -38,6 +38,15 @@ class Trace {
     this.model = null;
     this.abstained = undefined;
     this.data = undefined;
+    this.error = null;
+  }
+
+  /**
+   * Marks the attempt as failed by the target itself (a session that ended in an error): the attempt is
+   * an error, kept out of the pass rate, never graded as an answer.
+   */
+  fail(message) {
+    this.error = String(message || 'the target failed');
   }
 
   /** A tool call, with its result when you have it. Returns the call so you can attach the result later. */
@@ -66,10 +75,17 @@ class Trace {
 
   /**
    * Records a Messages API response (the object `client.messages.create` resolves to): its usage and
-   * model, the tool calls it asks for, its stop reason and its text.
+   * model, the tool calls it asks for, its stop reason and its text. Pass it the user message you send
+   * back with the `tool_result` blocks too, and each result joins its call, for the checks and the judge.
    */
   anthropicMessage(message, { latencyMs } = {}) {
     if (!message) return;
+    if (message.role === 'user') {
+      for (const block of Array.isArray(message.content) ? message.content : []) {
+        if (block && block.type === 'tool_result') this.toolResult(block.tool_use_id, toolResultText(block.content), { isError: block.is_error });
+      }
+      return;
+    }
     this.modelCall({ model: message.model, usage: message.usage, latencyMs });
     this.stopReason = message.stop_reason ?? this.stopReason;
     const texts = [];
@@ -105,6 +121,11 @@ class Trace {
       if (typeof message.result === 'string') this.text = message.result;
       if (message.structured_output !== undefined) this.data = message.structured_output;
       this.stopReason = message.stop_reason ?? message.subtype ?? this.stopReason;
+      // a session that ended in an error is not an answer, whatever text it left (error_max_turns is a cut-off)
+      if (message.is_error) {
+        if (message.subtype === 'error_max_turns') this.stopReason = 'error_max_turns';
+        else this.fail(`the agent session ended in an error (${message.subtype || 'is_error'})`);
+      }
     }
   }
 }
@@ -138,6 +159,7 @@ function normalizeOutput(raw, trace) {
     stopReason: out.stopReason || t.stopReason || null,
     abstained: out.abstained ?? t.abstained,
     calls,
+    ...(t.error ? { targetError: t.error } : {}),
   };
 }
 
