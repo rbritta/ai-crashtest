@@ -189,13 +189,23 @@ async function withTimeout(ms, fn) {
 
 const RETRYABLE_STATUS = new Set([408, 409, 429, 500, 502, 503, 504, 529]);
 
-/** True for errors worth another attempt: rate limits, overload and transient server errors. */
+// a connection that dropped or never opened: Node's codes, and the SDK's error for it
+const NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ENOTFOUND', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
+const NETWORK_NAMES = new Set(['APIConnectionError', 'APIConnectionTimeoutError', 'FetchError']);
+
+/** True for errors worth another attempt: rate limits, overload, transient server errors and the network. */
 function isRetryable(err) {
   if (!err) return false;
   if (err.retryable === true) return true;
   if (err.retryable === false) return false;
   const status = err.status ?? err.statusCode;
-  return typeof status === 'number' && RETRYABLE_STATUS.has(status);
+  if (typeof status === 'number') return RETRYABLE_STATUS.has(status);
+  // fetch() fails with "fetch failed" and the socket's error as its cause
+  for (let e = err, depth = 0; e && depth < 4; e = e.cause, depth++) {
+    if (NETWORK_CODES.has(e.code) || NETWORK_NAMES.has(e.name) || NETWORK_NAMES.has(e.constructor && e.constructor.name)) return true;
+    if (depth === 0 && e.name === 'TypeError' && e.message === 'fetch failed') return true;
+  }
+  return false;
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -243,4 +253,11 @@ function show(value) {
   }
 }
 
-module.exports = { ConfigError, closest, canonical, sortKeys, hash, fnSource, plainFingerprint, fingerprintFiles, pool, withTimeout, TimeoutError, retry, isRetryable, percentile, sum, show, sleep };
+/**
+ * Text on one line, with no control characters: the agent's words in a report must not start a line the
+ * CI log reads as a command (::error ...), nor carry an escape sequence that repaints the terminal.
+ */
+// eslint-disable-next-line no-control-regex -- control characters are what this removes
+const oneLine = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ');
+
+module.exports = { ConfigError, closest, canonical, sortKeys, hash, fnSource, plainFingerprint, fingerprintFiles, pool, withTimeout, TimeoutError, retry, isRetryable, percentile, sum, show, sleep, oneLine };

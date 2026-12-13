@@ -28,7 +28,7 @@ an unrelated package named crashtest.
 Usage:
   crashtest run <suite.js> [options]          run a suite against one target
   crashtest compare <base.json> <new.json>    compare two runs of a suite
-  crashtest doctor <suite.js> [--record-missing]
+  crashtest doctor <suite.js> [--only <ids>] [--record-missing]
                                               test the graders on known-good and junk answers
   crashtest calibrate <suite.js> <labels.jsonl> [--min-kappa <0..1>] [--min-forbidden-recall <0..1>]
                                               measure the grading against human labels
@@ -76,6 +76,33 @@ recording measures a new version of the agent.
 const FLAGS = new Set(['record', 'record-missing', 'live', 'json', 'include-unconfirmed', 'strict-lock', 'no-lock', 'prune', 'no-save', 'allow-forbidden', 'no-regressions', 'no-color', 'check', 'help', 'version']);
 // Options that take a value. Anything else is refused: a misspelled gate flag must not switch a rule off.
 const VALUES = new Set(['target', 'label', 'mode', 'repeat', 'concurrency', 'only', 'tags', 'baseline', 'out', 'md', 'html', 'title', 'max-forbidden', 'max-errors', 'min-pass-rate', 'max-drop', 'min-kappa', 'min-forbidden-recall', 'n', 'seed', 'by']);
+
+// what each command takes: its arguments, and its options besides --help, --version and --no-color. An
+// option another command takes is refused too: --prune on a replay, or a gate flag on doctor, does nothing,
+// and a rule that does nothing must not look as if it held
+const GATE = ['allow-forbidden', 'max-forbidden', 'max-errors', 'min-pass-rate', 'max-drop', 'no-regressions'];
+const MODE = ['record', 'record-missing', 'live', 'mode'];
+const COMMANDS = {
+  run: { args: [1, 1], opts: ['target', 'label', ...MODE, 'repeat', 'concurrency', 'only', 'tags', 'include-unconfirmed', 'strict-lock', 'no-lock', 'prune', 'baseline', 'out', 'md', 'html', 'title', 'json', 'no-save', ...GATE] },
+  compare: { args: [2, 2], opts: ['md', 'html', 'title', 'json', ...GATE] },
+  doctor: { args: [1, 1], opts: [...MODE, 'only', 'json'] },
+  calibrate: { args: [2, 2], opts: [...MODE, 'json', 'min-kappa', 'min-forbidden-recall'] },
+  lock: { args: [1, 1], opts: ['check'] },
+  sample: { args: [1, 1], opts: ['n', 'seed', 'by', 'out'] },
+  report: { args: [1, Infinity], opts: ['html', 'title'] },
+};
+
+function checkCommand(command, args, opts) {
+  const spec = COMMANDS[command];
+  if (!spec) return;
+  const max = spec.args[1];
+  if (args.length > max) throw new ConfigError(`crashtest ${command} takes ${max === 1 ? 'one file' : `${max} files`}; ${JSON.stringify(args[max])} is one too many`);
+  const wrong = Object.keys(opts).filter((k) => !['help', 'version', 'no-color'].includes(k) && !spec.opts.includes(k));
+  if (wrong.length) throw new ConfigError(`--${wrong[0]} does nothing in crashtest ${command}; see crashtest --help`);
+  if (command === 'run' && opts.prune && !opts.record && !opts['record-missing'] && !['record', 'fill'].includes(opts.mode)) {
+    throw new ConfigError('--prune drops the recordings a recording run did not use: use it with --record or --record-missing');
+  }
+}
 
 // one character per attempt while a run goes: forbidden gets its own, never the F of a plain fail
 const PROGRESS = { pass: '.', fail: 'F', forbidden: 'X', abstain: 'A', error: 'E' };
@@ -182,12 +209,15 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
     return command || opts.help ? 0 : 2;
   }
   try {
+    checkCommand(command, args, opts);
     switch (command) {
       case 'run': {
         if (!args[0]) throw new ConfigError('crashtest run <suite.js>');
         const mode = modeOf(opts);
         const lock = lockOf(opts);
         const rules = gateRules(opts);
+        // read before the run: a misspelled baseline must not cost a recording first
+        const baseline = opts.baseline ? loadRun(opts.baseline) : null;
         const suite = await loadSuite(args[0]);
         const run = await runSuite(suite, {
           target: opts.target,
@@ -204,7 +234,6 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
           onResult: opts.json || !stderr.isTTY ? null : (r) => stderr.write(PROGRESS[r.status]),
         });
         if (!opts.json && stderr.isTTY) stderr.write('\n');
-        const baseline = opts.baseline ? loadRun(opts.baseline) : null;
         const comparison = baseline ? compareRuns(baseline, run) : null;
         const gate = evaluateGate({ summary: run.summary, comparison }, rules);
         const md = comparison ? `${compareMarkdown(comparison, { gate })}\n${runMarkdown(run)}` : runMarkdown(run, { gate });
@@ -218,8 +247,11 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
           out(runText(run, { color, gate: comparison ? null : gate }));
           if (comparison) out(`\n${compareText(comparison, { color, gate })}`);
         }
-        // by default the gate holds forbidden results and errors only: say so when nothing holds the pass rate
-        if (gate.ok && !comparison && rules.minPassRate == null && !opts.json) {
+        // by default the gate holds forbidden results and errors only: say so when nothing holds the pass rate,
+        // and say it when a comparison rule was given with nothing to compare with
+        const idle = !comparison ? [rules.noRegressions && '--no-regressions', rules.maxDrop != null && '--max-drop'].filter(Boolean) : [];
+        if (idle.length && !opts.json) stderr.write(`crashtest: ${idle.join(' and ')} compare with a baseline; with no --baseline, they held nothing\n`);
+        else if (gate.ok && !comparison && rules.minPassRate == null && !opts.json) {
           stderr.write('crashtest: the gate held forbidden results and errors only; --min-pass-rate or --baseline also holds the pass rate\n');
         }
         return gate.ok ? 0 : 1;

@@ -38,7 +38,7 @@ function labels(cmp) {
 /** How large a change these cases can tell from noise (80% of the time), estimated from this comparison, as a note. */
 function detectable(cmp) {
   if (typeof cmp.detectableChange !== 'number' || !(cmp.detectableChange > 0)) return '';
-  return `estimated from this comparison: with ${cmp.common} cases, a change under about ${(cmp.detectableChange * 100).toFixed(0)} pts is hard to tell from noise`;
+  return `estimated from this comparison: with ${cmp.common} cases, a change of about ${(cmp.detectableChange * 100).toFixed(0)} pts shows as beyond noise 4 times in 5, a smaller one less often`;
 }
 
 /**
@@ -64,8 +64,13 @@ function evidenceNote(cmp) {
   if (!vague.length) return '';
   const need = e.attemptsNeeded ? `about ${e.attemptsNeeded} attempts on each side` : 'more attempts';
   const p = Number(e.threshold.toPrecision(2));
-  return `the "x -> y" changes are within noise: with the cases tested together, each needed p ≤ ${p}, ${need} for a case that moved all the way`;
+  const alone = `the "x -> y" changes are within noise alone: with the cases tested together, each needed p ≤ ${p}, ${need} for a case that moved all the way`;
+  const d = cmp.drop;
+  if (!d || !d.cases.length) return alone;
+  return `${alone}; as one test, these drops are ${d.rest.beyond ? 'beyond chance' : 'within noise too'} (${pValue(d.rest.p)})`;
 }
+
+const pValue = (p) => (p < 0.001 ? 'p < 0.001' : `p = ${Number(p.toPrecision(2))}`);
 
 /** The failing checks of a result, as one line. */
 function why(result) {
@@ -77,4 +82,4 @@ function why(result) {
 const ORDER = { forbidden: 0, error: 1, fail: 2, abstain: 3, pass: 4 };
 const byStatus = (a, b) => ORDER[a.status] - ORDER[b.status] || a.caseId.localeCompare(b.caseId) || a.rep - b.rep;
 
-module.exports = { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus };
+module.exports = { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus, pValue };

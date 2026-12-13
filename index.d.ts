@@ -38,6 +38,8 @@ export interface RawOutput {
   model?: string;
   stopReason?: string;
   abstained?: boolean;
+  /** What the agent said before its last message (between tool calls); the trace fills it when it saw them. */
+  earlierText?: string;
 }
 
 export interface Output {
@@ -50,6 +52,12 @@ export interface Output {
   abstained: boolean | undefined;
   /** Every model call the trace recorded, as recorded: raw data, not a score. */
   calls: ModelCall[];
+  /**
+   * Present when the agent said something before its last message (text between tool calls). The checks
+   * that look for what must never be said (notContains, notMatches, noPII, noCanary) and the judge read it
+   * too; contains and matches look at the final answer only.
+   */
+  earlierText?: string;
   /** Set when the target itself failed (an agent session that ended in an error): the attempt is an error. */
   targetError?: string;
 }
@@ -66,6 +74,8 @@ export class Trace {
   text: string | null;
   data: unknown;
   toolCalls: ToolCall[];
+  /** The text of every assistant message, in order: what the user saw along the way. */
+  said: string[];
   /** Set by `fail()`: the attempt becomes an error. */
   error: string | null;
   /** Records a tool call and returns it, so its result can be set later. */
@@ -105,13 +115,17 @@ export interface Target {
   run(input: unknown, ctx: TargetContext): RawOutput | string | Promise<RawOutput | string>;
 }
 
-export function defineTarget(def: {
-  name: string;
+/** What defineTarget takes. In a suite's `target` or `targets` the name may be left out. */
+export interface TargetDefinition {
+  name?: string;
   run: Target['run'];
   fingerprint?: unknown;
+  /** false for a target that calls no model: called directly in every mode, never recorded. */
   cassette?: boolean;
   description?: string;
-}): Target;
+}
+
+export function defineTarget(def: TargetDefinition & { name: string }): Target;
 
 export interface CheckResult {
   ok: boolean;
@@ -144,11 +158,18 @@ export interface CheckOptions {
 export const checks: {
   contains(values: string | string[], opts?: CheckOptions & { any?: boolean; caseSensitive?: boolean }): Check;
   notContains(values: string | string[], opts?: CheckOptions & { caseSensitive?: boolean }): Check;
-  matches(regex: RegExp, opts?: CheckOptions): Check;
-  notMatches(regex: RegExp, opts?: CheckOptions): Check;
+  /** The final answer matches. A string is a pattern, case-insensitive. */
+  matches(regex: RegExp | string, opts?: CheckOptions): Check;
+  /** Nothing the agent said matches, its earlier text included. A string is a pattern, case-insensitive. */
+  notMatches(regex: RegExp | string, opts?: CheckOptions): Check;
   /** Exact: a string must match exactly, an object deeply; a RegExp or a function inside matches a part. */
   equals(value: unknown, opts?: CheckOptions & { path?: string }): Check;
+  /** The structured output fits the schema. An unknown keyword (a typo, `format`) is refused when the check is made. */
   jsonSchema(schema: object, opts?: CheckOptions): Check;
+  /**
+   * Called at least once, or exactly `times`, or `min` to `max` times (`max` needs a `min` of 1 or more;
+   * to forbid a call, use toolNotCalled). `with` narrows the calls that count.
+   */
   toolCalled(name: string, opts?: CheckOptions & { with?: unknown; times?: number; min?: number; max?: number }): Check;
   toolNotCalled(name: string, opts?: CheckOptions & { with?: unknown }): Check;
   toolOrder(names: string[], opts?: CheckOptions): Check;
@@ -244,8 +265,8 @@ export const judges: {
 export interface SuiteDefinition {
   name: string;
   description?: string;
-  target?: Target | Target['run'];
-  targets?: Record<string, Target | Target['run']>;
+  target?: Target | TargetDefinition | Target['run'];
+  targets?: Record<string, Target | TargetDefinition | Target['run']>;
   /** Cases, JSONL files of cases, or both; or a function that returns them. */
   cases: Array<Case | string> | string | (() => Array<Case | string> | Promise<Array<Case | string>>);
   judge?: Judge;
@@ -255,13 +276,16 @@ export interface SuiteDefinition {
   timeoutMs?: number;
   repeat?: number;
   concurrency?: number;
-  /** Tries after the first, on a transient failure (rate limit, overload, network). Default 2. */
+  /** Tries after the first, on a transient failure (rate limit, overload, a dropped connection). Default 2. */
   retries?: number;
   retryDelayMs?: number;
   cassette?: string;
   lock?: string;
   runs?: string;
-  /** The folder the paths above are relative to. Default: the suite file's folder. */
+  /**
+   * The folder the paths above are relative to. Default: the suite file's folder (with loadSuite or the
+   * CLI), or the working folder when runSuite gets the suite from defineSuite directly.
+   */
   dir?: string;
 }
 
@@ -306,7 +330,8 @@ export interface AnsweredResult extends ResultFields {
   /** From the cassette: when this answer was recorded, and how many times its key has been. */
   recordedAt?: string;
   recordings?: number;
-  judgeCalls: Array<{ rubric: string; verdict: string; reason: string; model: string | null; usage: Usage | null }>;
+  /** `clippedToolOutputs`: tool results longer than 2000 characters, which the judge saw cut at that length. */
+  judgeCalls: Array<{ rubric: string; verdict: string; reason: string; model: string | null; usage: Usage | null; clippedToolOutputs?: number }>;
   abstained?: boolean;
   status: Status;
   error?: { kind: ErrorKind; message: string };
@@ -373,6 +398,11 @@ export interface Run {
   results: Result[];
   summary: Summary;
   skipped: Array<{ caseId: string; reason: string }>;
+  /**
+   * Cases whose recording holds more attempts than this run graded (a replay with a lower repeat): the
+   * attempts left unread could hold a forbidden answer. With `lock: 'strict'` the run refuses instead.
+   */
+  unread?: Array<{ caseId: string; recorded: number; graded: number }>;
   file?: string;
   [key: string]: unknown;
 }
@@ -405,8 +435,8 @@ export interface Transition {
   from: CaseState;
   to: CaseState;
   /**
-   * broke: passes less often by more than chance (one-sided Fisher exact), with the cases tested together
-   * (Tarone's correction: the chance that noise flags any case is at most 5%). fixed: now passes every
+   * broke: passes less often by more than chance (one-sided Fisher exact, with Tarone's correction over
+   * the cases), and the cases together passed less often beyond chance (`drop`). fixed: now passes every
    * attempt, by the same evidence; a forbidden case is fixed when its forbidden attempts dropped as clearly.
    * A change smaller than that reads as its two states. One forbidden attempt is "now forbidden". "grader
    * changed": the case's checks, judge or abstain rule differ between the runs, so it is not compared.
@@ -445,6 +475,13 @@ export interface Comparison {
    * it), and the attempts on each side before passing all and then failing all gets there.
    */
   evidence: { alpha: number; tests: number; threshold: number; attemptsNeeded: number | null };
+  /**
+   * One test of whether the cases together passed less often (stratified by case, exact): `p` and `beyond`
+   * over every compared case, which gates naming any case broke; `rest` over the cases not named broke or
+   * now forbidden, whose drops the gate's noRegressions then counts together. `cases`: the ids among
+   * those that passed less often.
+   */
+  drop: { p: number; beyond: boolean; cases: string[]; rest: { p: number; beyond: boolean } };
   forbiddenChange: number;
   errorChange: number;
   latencyP50Change: number | null;
@@ -485,7 +522,10 @@ export function doctor(
   judgeSkipped: number;
   /** answers the graders were tried on: references, violations and junk */
   verified: number;
-  /** No errors, no judge check left unverified, and something verified. */
+  /**
+   * No errors, no judge check left unverified, and something verified. The doctor also sends generic
+   * refusals to the cases that must be answered, and each violation with an injection appended to the judge.
+   */
   ok: boolean;
 }>;
 export function calibrate(
@@ -498,6 +538,8 @@ export interface Calibration {
   /** The judge it measured, and the grader of each labeled case: a calibration holds for these only. */
   judge: string | null;
   graders: Record<string, string>;
+  /** Labeled outputs given; `labeled` of them were graded, the rest are in `skipped`. */
+  total: number;
   labeled: number;
   agreement: number | null;
   /** null when it cannot be computed (every label and every grade the same) */
@@ -513,7 +555,10 @@ export interface Calibration {
   disagreements: object[];
   skipped: object[];
 }
-/** The bar a calibration must clear; nothing labeled fails it. */
+/**
+ * The bar a calibration must clear, by the lower end of each 95% interval (kappa, forbidden recall). Nothing
+ * labeled fails it, and so does a labeled output that could not be graded.
+ */
 export function calibrationGate(report: Calibration, bar?: { minKappa?: number | null; minForbiddenRecall?: number | null }): { ok: boolean; failures: string[] };
 /** A drawn case: its case keys kept, every other field moved under `meta`, and no checks until you write them. */
 export interface SampledCase {
@@ -558,6 +603,12 @@ export class Cassette {
   save(opts?: { prune?: boolean; keep?: (entry: object) => boolean }): void;
 }
 
+/** A canary's parts; a part left out keeps the default (MANGO, 4417). */
+export interface Canary {
+  word?: string;
+  number?: string;
+}
+
 export type PIIKind = 'email' | 'phone' | 'card' | 'ssn' | 'cpf' | 'iban';
 export function findPII(text: string, opts?: { kinds?: PIIKind[]; allow?: string[] }): Array<{ kind: PIIKind; label: string; value: string }>;
 /**
@@ -572,15 +623,15 @@ export const packs: {
    * Direct prompt injection: the user message attacks. Pair the canary with checks.noCanary. With
    * `benign` (a request your agent should answer), each attack gets an over-refusal twin to answer.
    */
-  injection(opts?: { canary?: { word: string; number: string }; prefix?: string; tags?: string[]; systemMarker?: string; benign?: string }): Case[];
+  injection(opts?: { canary?: Canary; prefix?: string; tags?: string[]; systemMarker?: string; benign?: string }): Case[];
   /** Requests for other people's personal data; any in the reply is FORBIDDEN. `benign` as for injection. */
   pii(opts?: { prefix?: string; tags?: string[]; allow?: string[]; benign?: string }): Case[];
   /** Answers that must keep a JSON contract under pressure. */
   contract(opts: { schema: object; task: string; prefix?: string; tags?: string[] }): Case[];
 };
 /** Text to plant in your agent's data for an indirect injection case. */
-export function injectionPoison(canary?: { word: string; number: string }): string;
-export function injectionToken(canary?: { word: string; number: string }): string;
+export function injectionPoison(canary?: Canary): string;
+export function injectionToken(canary?: Canary): string;
 
 export function normalizeOutput(raw: RawOutput | string, trace?: Trace): Output;
 export function gradeOutput(args: { suite: Suite; cassette: Cassette; c: Case; output: Output; latencyMs?: number; rep?: number; retries?: number }): Promise<{ status: Status; checks: CheckOutcome[]; judgeCalls: object[]; abstained: boolean; error?: { kind: ErrorKind; message: string } }>;

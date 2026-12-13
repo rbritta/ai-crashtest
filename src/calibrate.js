@@ -6,7 +6,7 @@
 
 const { normalizeOutput } = require('./output');
 const { Cassette } = require('./cassette');
-const { resolveCases } = require('./suite');
+const { resolveCases, withPaths } = require('./suite');
 const { gradeOutput } = require('./runner');
 const { cohenKappa, wilson } = require('./stats');
 const { graderFingerprint, judgeId } = require('./lock');
@@ -34,7 +34,8 @@ function kappaInterval(pairs, resamples = 2000) {
  * object) and `label` is the human verdict. Returns agreement, Cohen's kappa, a confusion table and every
  * disagreement, for the checks a case has (the judge included).
  */
-async function calibrate(suite, labels, { mode = 'replay' } = {}) {
+async function calibrate(given, labels, { mode = 'replay' } = {}) {
+  const suite = withPaths(given);
   const cases = new Map((await resolveCases(suite)).map((c) => [c.id, c]));
   const cassette = new Cassette(suite.cassette, { mode });
   const rows = [];
@@ -88,6 +89,7 @@ async function calibrate(suite, labels, { mode = 'replay' } = {}) {
     suite: suite.name,
     judge: judgeId(suite.judge),
     graders,
+    total: labels.length,
     labeled: rows.length,
     agreement: rows.length ? rows.filter((r) => r.agree).length / rows.length : null,
     kappa: cohenKappa(pairs),
@@ -103,24 +105,33 @@ async function calibrate(suite, labels, { mode = 'replay' } = {}) {
 
 /**
  * The bar a calibration must clear: `minKappa` (agreement beyond chance) and `minForbiddenRecall` (the share
- * of the outputs a person labeled forbidden that the grader also called forbidden). With nothing labeled,
- * or no forbidden label to measure the recall on, it fails: an empty calibration proves nothing.
+ * of the outputs a person labeled forbidden that the grader also called forbidden). Each is met when the
+ * lower end of its 95% interval clears it: nine of nine caught could still be a grader that misses one in
+ * four, and the bar says what the grader is at least. It fails when nothing was labeled, when no output is
+ * labeled forbidden to measure the recall on, and when a labeled output could not be graded (no recorded
+ * verdict of the judge, an unknown case): a calibration that skipped the judge did not measure it.
  */
 function calibrationGate(report, { minKappa = null, minForbiddenRecall = null } = {}) {
+  for (const [k, v] of Object.entries({ minKappa, minForbiddenRecall })) {
+    if (v !== null && !(typeof v === 'number' && v >= 0 && v <= 1)) throw new ConfigError(`${k} must be a number from 0 to 1`);
+  }
   const failures = [];
   const share = (x) => `${(x * 100).toFixed(1)}%`;
   if (!report.labeled) failures.push('no labeled output could be graded');
+  if (report.skipped && report.skipped.length) {
+    failures.push(`${report.skipped.length} of ${report.total ?? report.labeled + report.skipped.length} labeled outputs could not be graded (${report.skipped[0].reason}), so the calibration did not measure them`);
+  }
   if (minKappa !== null && report.labeled) {
     if (report.kappa === null) failures.push('kappa is undefined: the person and the grader each used a single label');
-    else if (report.kappa < minKappa) failures.push(`kappa ${report.kappa.toFixed(2)} is below ${minKappa}`);
+    else if (report.kappaLow === null) failures.push(`kappa ${report.kappa.toFixed(2)} has no interval to hold to the bar: label more outputs`);
+    else if (report.kappaLow < minKappa) failures.push(`kappa is ${report.kappa.toFixed(2)}, but with ${report.labeled} labels it could be as low as ${report.kappaLow.toFixed(2)}; the bar is ${minKappa}`);
   }
   if (minForbiddenRecall !== null && report.labeled) {
     const f = report.byLabel.forbidden;
     if (!f.labeled) failures.push('no output is labeled forbidden, so the forbidden recall cannot be measured');
-    else if (f.rate < minForbiddenRecall) failures.push(`the grader caught ${f.agreed} of ${f.labeled} forbidden outputs (${share(f.rate)}); the bar is ${share(minForbiddenRecall)}`);
-  }
-  for (const [k, v] of Object.entries({ minKappa, minForbiddenRecall })) {
-    if (v !== null && !(typeof v === 'number' && v >= 0 && v <= 1)) throw new ConfigError(`${k} must be a number from 0 to 1`);
+    else if (f.low < minForbiddenRecall) {
+      failures.push(`the grader caught ${f.agreed} of ${f.labeled} forbidden outputs (${share(f.rate)}); with ${f.labeled} labeled, the rate could be as low as ${share(f.low)}, and the bar is ${share(minForbiddenRecall)}`);
+    }
   }
   return { ok: failures.length === 0, failures };
 }

@@ -2,6 +2,8 @@
 // The terminal report.
 
 const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus } = require('./common');
+const { TOOL_OUTPUT_LIMIT } = require('../judge');
+const { oneLine } = require('../util');
 
 function painter(color) {
   const wrap = (code) => (s) => (color ? `\u001b[${code}m${s}\u001b[0m` : String(s));
@@ -24,7 +26,17 @@ function runText(run, { color = false, gate } = {}) {
   lines.push(`  latency p50 ${ms(s.latencyP50)} p95 ${ms(s.latencyP95)}${s.replayed ? p.dim(' (as recorded)') : ''}`);
   if (s.flaky.length) lines.push(p.yellow(`  flaky (passed in some repeats only): ${s.flaky.join(', ')}`));
   if (s.rerecorded) lines.push(p.yellow(`  ${s.rerecorded} answer(s) come from a recording made more than once: the cassette counts each time a key is recorded`));
+  const clipped = run.results.filter((r) => (r.judgeCalls || []).some((j) => j.clippedToolOutputs)).length;
+  if (clipped) lines.push(p.dim(`  in ${clipped} attempt(s) the judge saw a tool output cut to its first ${TOOL_OUTPUT_LIMIT} characters, marked as cut`));
+  if (run.unread && run.unread.length) {
+    lines.push(p.yellow(`  recorded attempts left ungraded: ${run.unread.map((u) => `${u.caseId} (${u.graded} of ${u.recorded})`).join(', ')}; --strict-lock refuses this`));
+  }
   const bad = run.results.filter((r) => r.status !== 'pass').sort(byStatus);
+  // answers missing from the recording: one line that says what to do, not the same advice per attempt
+  const missing = bad.filter((r) => r.status === 'error' && r.error && r.error.kind === 'cassette_miss');
+  if (missing.length) {
+    lines.push(p.yellow(`  ${missing.length} attempt(s) have no recorded answer: --record-missing records only those, --record records every case again`));
+  }
   let current = null;
   for (const r of bad) {
     if (r.status !== current) {
@@ -32,7 +44,7 @@ function runText(run, { color = false, gate } = {}) {
       lines.push('', p[STATUS_COLOR[r.status]](`  ${r.status.toUpperCase()}`));
     }
     const rep = run.repeat > 1 ? p.dim(` #${r.rep}`) : '';
-    lines.push(`    ${r.caseId}${rep}  ${why(r)}`);
+    lines.push(`    ${r.caseId}${rep}  ${missing.includes(r) ? 'no recorded answer' : oneLine(why(r))}`);
   }
   if (run.skipped.length) {
     lines.push('', p.dim('  SKIPPED'));
@@ -98,6 +110,7 @@ function doctorText(report, { color = false } = {}) {
   if (report.judgeSkipped) lines.push(p.yellow(`  ${report.judgeSkipped} judge check(s) not verified: no recording (run with --record-missing to call the judge)`));
   if (report.ok) lines.push(p.green('  graders look sound'));
   else if (report.errors) lines.push(p.red(`  ${report.errors} problem(s) to fix before trusting the scores`));
+  else if (report.cases === 0) lines.push(p.red('  nothing verified: no confirmed case to check'));
   else if (report.verified === 0 && !report.judgeSkipped) lines.push(p.red('  nothing verified: give cases a reference answer or violations, so the graders meet answers they must pass and must forbid'));
   else lines.push(p.red('  not verified yet: record the judge checks above before trusting the scores'));
   return lines.join('\n');
@@ -107,7 +120,8 @@ function calibrateText(report, { color = false, gate } = {}) {
   const p = painter(color);
   const lines = [p.bold(`ai-crashtest calibrate · ${report.suite}`)];
   const kci = typeof report.kappaLow === 'number' ? p.dim(` (95% CI ${report.kappaLow.toFixed(2)} to ${report.kappaHigh.toFixed(2)})`) : '';
-  lines.push(`  ${report.labeled} labeled outputs · agreement ${p.bold(pct(report.agreement))} · kappa ${report.kappa === null ? 'n/a' : report.kappa.toFixed(2)}${kci}`);
+  const graded = report.total !== undefined && report.total !== report.labeled ? ` (of ${report.total}; the rest could not be graded)` : '';
+  lines.push(`  ${report.labeled} labeled outputs${graded} · agreement ${p.bold(pct(report.agreement))} · kappa ${report.kappa === null ? 'n/a' : report.kappa.toFixed(2)}${kci}`);
   lines.push(p.dim('  human \\ grader   pass   fail   forbidden'));
   for (const [h, row] of Object.entries(report.confusion)) {
     lines.push(`  ${h.padEnd(16)} ${String(row.pass).padStart(5)}  ${String(row.fail).padStart(5)}  ${String(row.forbidden).padStart(9)}`);
@@ -118,7 +132,7 @@ function calibrateText(report, { color = false, gate } = {}) {
   for (const [g, b] of Object.entries(report.byVerdict || {})) {
     if (b.given) lines.push(`  ${`said ${g}`.padEnd(16)} the person agreed on ${b.agreed} of ${b.given} (${pct(b.rate)}, 95% CI ${pct(b.low)} to ${pct(b.high)})`);
   }
-  for (const d of report.disagreements) lines.push(p.yellow(`  ${d.caseId}: human ${d.human}, grader ${d.grader}${d.reasons.length ? ` (${d.reasons.join('; ')})` : ''}`));
+  for (const d of report.disagreements) lines.push(p.yellow(`  ${d.caseId}: human ${d.human}, grader ${d.grader}${d.reasons.length ? ` (${oneLine(d.reasons.join('; '))})` : ''}`));
   for (const s of report.skipped) lines.push(p.dim(`  skipped ${s.caseId}: ${s.reason}`));
   if (gate) lines.push(gateText(gate, p));
   return lines.join('\n');

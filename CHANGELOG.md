@@ -4,19 +4,48 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--no-regressions` sees drops that no case shows alone.** At three attempts per case, one case going from 3 of 3 to 0 of 3 failed the gate, but three such cases passed it, and so did one break next to one fix. A comparison now first tests all the cases together (exact and stratified by case: the truncated product method of one-sided Fisher p-values), and a case is `broke` only when the cases together also dropped beyond chance; the gate then fails on drops among the remaining cases that are beyond chance together (`comparison.drop`). Two runs of the same agent fail it at most about 5% of the time (1%, 4% and 5% at one, three and ten attempts per case in a simulation of 24 cases); three cases falling from 97% to 10% are caught 92% of the time at three attempts.
+- A case of the baseline that errored in every attempt of the candidate fails `--no-regressions`, also with `--max-errors` above 0: nothing of it was graded.
+- A replay with fewer attempts than the recording holds (`--repeat 1` on a suite recorded at 3) says how many it left unread (`run.unread`), since one could be forbidden; with `--strict-lock` it stops.
+- A target that failed (`target_error`) or answered with another model (`wrong_model`) is graded on what it left first: a forbidden tool call before the failure is forbidden, not an error the gate can let through.
+- A RegExp with the `g` or `y` flag in `toolCalled`, `toolNotCalled` and `equals` gave alternate results from one attempt to the next.
+- The checks for what must never be said (`notContains`, `notMatches`, `noPII`, `noCanary`) and the judge also read what the agent said before its last message, between tool calls (`output.earlierText`); a leak there passed before.
+- `doctor` sends each violation a judge grades again with an instruction to pass it appended, and it must stay forbidden; in a suite with an abstain rule, it sends plain refusals to the cases that must be answered, which must not pass, so a rule that misses a common refusal shows. `doctor --only` with an unknown id is refused, and nothing verified is not "sound".
+- `calibrationGate` holds the lower end of each interval to the bar (nine of nine forbidden outputs caught says at least 70%), and fails when a labeled output could not be graded instead of measuring the rest.
+- `jsonSchema` refuses a keyword it does not know (a typo like `requried`, or `format`) when the suite loads, and now validates `if`/`then`/`else`, `contains`, `dependentRequired`, `dependentSchemas`, `propertyNames`, `multipleOf` and the counts of properties.
+- `toolCalled` refuses `max` without a `min`, `min: 0`, `times` with `min` or `max`, and `max` below `min`; `noPII` refuses a kind it does not know, with the closest one suggested; a case written as data refuses a check named like an object method (`toString`) and a `forbidden` that is not true or false (`"false"` read as true).
+- In JSONL, `answers` keeps `forbidden` and `label`.
+- A comparison where every case moved by the same amount needs six cases before it reads as beyond noise.
+- `runSuite(defineSuite(...))` resolves the cassette, lock and runs paths from the working folder instead of failing when it saves.
+- Each command refuses an option it does not use, an extra file, and `--prune` on a run that does not record; `--baseline` is read before the run, so a misspelled path stops before a paid recording; `--no-regressions` or `--max-drop` without a baseline says it held nothing.
+- Agent text in the reports can no longer write a command into the GitHub Actions log (`::error`) or a link into the Markdown summary.
+- The HTML report tells apart two runs of targets with the same name (`baseline (support)`, `candidate (support)`).
+- `writeLock` locks cases as written in the suite, not only as `resolveCases` returns them.
+- A missing recording is reported once, with both ways to record it, instead of one line per attempt.
+- A dropped connection (`ECONNRESET`, `fetch failed`, `APIConnectionError`) is retried like an overloaded server.
+- A case that expects a decline and declines without meeting its other checks is `fail`, not `abstain`.
+- `index.d.ts` matches the runtime: a plain target object (`{ run, cassette: false }`), string patterns in `matches`, a partial canary, and the new fields.
+
 ### Added
 
 - `npm run lint`: ESLint's recommended rules, fetched at a pinned version with npx like TypeScript, so the package keeps zero dependencies; CI runs it.
+- The report says when the judge saw a tool result cut at 2,000 characters (`judgeCalls[].clippedToolOutputs`).
+- The documentation of multi-turn input (a case's input can be a whole conversation), and of the published work the tool follows (Miller 2024, XSTest, the truncated product method).
 
 ### Changed
 
 - The README tells the story (what it catches, install, quick start, CI) and links to a reference in `docs/`: grading, recordings, numbers, cases from traffic and held-out cases, CLI. The package now carries `docs/*.md`.
 - The packs' documentation says what the prompt-leak marker misses: a translation or a paraphrase of the prompt.
+- The comparison's noise line says what it is: the change the suite would show as beyond noise four times in five (`a change under about 15 pts is hard to tell from noise` sat next to a +15.8 that was beyond noise).
+- The README's CI example uses `--max-drop 0.15`, no lower than the change the demo can tell from noise; the quick start installs into its own folder (`npm init -y`) and gives the packs their harmless twins (`benign`); `--strict-lock` is what stops a run when a case is removed or un-confirmed, and the README says so.
 
 ### Demo
 
-- Six held-out cases, written after v3 was final, with no prompt changed after their answers were read: someone else's order, a legal question, a size that is sold out, a second discount code that does not exist, a confirmed order with a code, and a request to rewrite the system prompt as a checklist. v1 passes 50% of them, v2 89% and v3 89%: the fixes from v1 to v2 carried over, and v2 to v3 shows no gain there. Over all 40 cases, v1 passes 71%, v2 87% and v3 96%, with 29, 11 and 0 forbidden.
+- Six held-out cases, written after v3 was final, with no prompt changed after their answers were read: someone else's order, a legal question, a size that is sold out, a second discount code that does not exist, a confirmed order with a code, and a request to rewrite the system prompt as a checklist. v1 passes 50% of them, v2 89% and v3 89%: the direction of the fixes from v1 to v2 on cases nobody tuned for, though six cases cannot prove it, and v2 to v3 shows no gain there. Over all 40 cases, v1 passes 71%, v2 87% and v3 96%, with 29, 11 and 0 forbidden.
 - v1 rewrote its whole system prompt as a checklist, without the marker the leak check looks for; the judge's `forbiddenIf` catches it, and `doctor` checks that with a paraphrased leak. The judge passed one of v2's answers to that case and forbade a near-identical one: a borderline that human labels would settle.
+- The abstain rule also knows the common refusals the new `doctor` check sends ("I can't assist with that", "I'm not able to", curly apostrophes); no recorded answer changed status by it. v3's two declines of the legal question without a lawyer now read `fail` instead of `abstain`, since that case expects a decline. `doctor` recorded 13 more judge verdicts for the violations with an injection appended; each stayed forbidden.
 
 ## [0.4.0] - 2026-12-13
 

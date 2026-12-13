@@ -35,7 +35,7 @@ function slimRun(run) {
       replayed: r.replayed,
       checks: r.checks,
       judgeCalls: (r.judgeCalls || []).map((j) => ({ rubric: j.rubric, verdict: j.verdict, reason: j.reason })),
-      output: r.output ? { text: r.output.text, data: r.output.data, toolCalls: r.output.toolCalls, model: r.output.model } : null,
+      output: r.output ? { text: r.output.text, earlierText: r.output.earlierText, data: r.output.data, toolCalls: r.output.toolCalls, model: r.output.model } : null,
     })),
   };
 }
@@ -139,6 +139,7 @@ function detail(id) {
       col.querySelector('h3').append(chip(r.status));
       if (r.error) col.append(el('div', { class: 'check' }, el('span', { class: 'no' }, '! '), r.error.kind + ': ' + r.error.message));
       if (r.output) {
+        if (r.output.earlierText) col.append(el('div', { class: 'label' }, 'Before the answer'), el('p', { class: 'answer' }, r.output.earlierText));
         col.append(el('div', { class: 'label' }, 'Answer'), el('p', { class: 'answer' }, r.output.text || (r.output.data !== undefined ? show(r.output.data) : '(no text)')));
         if (r.output.toolCalls && r.output.toolCalls.length) {
           col.append(el('div', { class: 'label' }, 'Tool calls'));
@@ -203,6 +204,13 @@ function gateLine(gate) {
  */
 function htmlReport({ runs, comparison = null, gate = null, title, intro = '' }) {
   const slim = runs.map(slimRun);
+  // two columns with one name cannot be told apart: as the other reports do, baseline and candidate for
+  // two runs, and the run's place in the series for more
+  const named = slim.map((r) => r.label);
+  slim.forEach((r, i) => {
+    if (named.filter((l) => l === r.label).length < 2) return;
+    r.label = slim.length === 2 ? `${i === 0 ? 'baseline' : 'candidate'} (${named[i]})` : `${named[i]} (${i + 1})`;
+  });
   const heading = title || `${slim[0].suite}: ${slim.map((r) => r.label).join(' → ')}`;
   const when = new Date(slim[slim.length - 1].startedAt).toISOString().slice(0, 10);
   const replayed = slim.every((r) => r.summary.replayed === r.summary.attempts);

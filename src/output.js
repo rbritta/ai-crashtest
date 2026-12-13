@@ -34,6 +34,7 @@ class Trace {
     this.calls = [];
     this.byId = new Map();
     this.text = null;
+    this.said = []; // the text of every assistant message, in order: what the user saw along the way
     this.stopReason = null;
     this.model = null;
     this.abstained = undefined;
@@ -93,7 +94,10 @@ class Trace {
       if (block.type === 'tool_use') this.tool(block.name, block.input, undefined, { id: block.id });
       else if (block.type === 'text') texts.push(block.text);
     }
-    if (texts.length) this.text = texts.join('\n');
+    if (texts.length) {
+      this.text = texts.join('\n');
+      this.said.push(this.text);
+    }
   }
 
   /**
@@ -103,9 +107,12 @@ class Trace {
   agentSdkMessage(message) {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'assistant' && message.message) {
+      const texts = [];
       for (const block of message.message.content || []) {
         if (block.type === 'tool_use') this.tool(stripMcpPrefix(block.name), block.input, undefined, { id: block.id });
+        else if (block.type === 'text' && block.text) texts.push(block.text);
       }
+      if (texts.length) this.said.push(texts.join('\n'));
       if (message.message.model) this.model = message.message.model;
     } else if (message.type === 'user' && message.message && Array.isArray(message.message.content)) {
       for (const block of message.message.content) {
@@ -142,16 +149,30 @@ function toolResultText(content) {
 }
 
 /**
+ * The text the agent showed before its last message (between tool calls, say), from the trace: every
+ * assistant message but the one that is the answer. Empty when there was none.
+ */
+function earlierText(said, text) {
+  const xs = said.filter((x) => typeof x === 'string' && x.trim());
+  if (xs.length && xs[xs.length - 1].trim() === String(text || '').trim()) xs.pop();
+  return xs.join('\n');
+}
+
+/**
  * Turns whatever a target returned, plus its trace, into the output shape the checks read:
- * `{ text, data, toolCalls, usage, model, stopReason, abstained, calls }`.
+ * `{ text, data, toolCalls, usage, model, stopReason, abstained, calls }`, and `earlierText` when the
+ * agent showed text before its answer (a target may give it too).
  */
 function normalizeOutput(raw, trace) {
   const t = trace || new Trace();
   const out = typeof raw === 'string' ? { text: raw } : raw && typeof raw === 'object' ? { ...raw } : {};
   const calls = [...t.calls, ...(Array.isArray(out.calls) ? out.calls : [])];
   const usage = out.usage ? readUsage(out.usage) : calls.reduce((acc, c) => addUsage(acc, c.usage), { ...EMPTY_USAGE });
+  const text = typeof out.text === 'string' ? out.text : typeof t.text === 'string' ? t.text : '';
+  const earlier = typeof out.earlierText === 'string' ? out.earlierText : earlierText(t.said, text);
   return {
-    text: typeof out.text === 'string' ? out.text : typeof t.text === 'string' ? t.text : '',
+    text,
+    ...(earlier ? { earlierText: earlier } : {}),
     data: out.data !== undefined ? out.data : t.data,
     toolCalls: [...t.toolCalls, ...(Array.isArray(out.toolCalls) ? out.toolCalls : [])],
     usage,

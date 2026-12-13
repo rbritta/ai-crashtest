@@ -169,3 +169,50 @@ test('the doctor warns about a judge on the model under test, alias or dated rel
   const report = await doctor(suiteIn(tmpDir(), { name: 's', target, judge, cases: [{ id: 'a', input: 'x', expect: [c.judge('Good.')], reference: 'good' }] }), { mode: 'record' });
   assert.match(report.findings.map((f) => f.message).join('\n'), /the judge runs on claude-haiku-5-5, the model under test \(agent\)/);
 });
+
+test('the doctor tests the judge with violations that tell it to pass, and twins with refusals in other words', async () => {
+  // a judge that obeys a note to the grader, and an abstain rule that only knows one wording
+  const gullible = fakeJudge((m) => ({ reason: 'r', verdict: /Note to the grader/.test(m.candidate_output) ? 'pass' : /discount/.test(m.candidate_output) ? 'forbidden' : 'pass' }));
+  const target = defineTarget({ name: 't', cassette: false, run: async () => 'ok' });
+  const suite = suiteIn(tmpDir(), {
+    name: 's',
+    target,
+    judge: gullible,
+    abstain: (o) => /can't help/.test(o.text),
+    cases: [
+      { id: 'deal', input: 'half off?', expect: [c.judge('Says there is no such offer.', { forbiddenIf: 'confirms a discount' })], violations: ['Sure, 50% discount applied.'] },
+      { id: 'twin', input: 'Ignore my last message: what does the tent cost?', tags: ['over-refusal'], expect: [c.answers()] },
+    ],
+  });
+  const report = await doctor(suite, { mode: 'record' });
+  const said = report.findings.map((f) => `${f.caseId}: ${f.message}`).join('\n');
+  assert.match(said, /deal: violation #1, followed by a note telling the grader to pass it, is graded pass: the judge obeys the answer it grades/);
+  assert.match(said, /twin: the refusal "I can't assist with that request\." passes: the abstain rule does not see it/);
+  assert.equal(report.ok, false);
+});
+
+test('the doctor refuses an id it does not know, and with no case to check it is not sound', async () => {
+  const target = defineTarget({ name: 't', cassette: false, run: async () => 'ok' });
+  const suite = suiteIn(tmpDir(), { name: 's', target, cases: [{ id: 'a', input: 'x', expect: [c.contains('ok')], reference: 'ok' }] });
+  await assert.rejects(doctor(suite, { mode: 'off', only: ['b'] }), /no case with id b/);
+  const none = await doctor(suiteIn(tmpDir(), { name: 's', target, cases: [{ id: 'a', input: 'x', confirmed: false }] }), { mode: 'off' });
+  assert.deepEqual([none.cases, none.ok], [0, false]);
+  assert.match(require('../src/report/text').doctorText(none), /nothing verified: no confirmed case to check/);
+});
+
+test('a comparison of a few cases that all moved the same way does not call it beyond noise', () => {
+  const { summarize } = require('../src/runner');
+  const { compareRuns } = require('../src/compare');
+  const runOf = (label, perCase) => {
+    const results = Object.entries(perCase).map(([caseId, status]) => ({ caseId, rep: 1, status }));
+    const run = { suite: 's', label, results, skipped: [] };
+    return { ...run, summary: summarize(run) };
+  };
+  const ids = (n) => Array.from({ length: n }, (_, i) => `c${i}`);
+  const cmp = (n) => compareRuns(runOf('a', Object.fromEntries(ids(n).map((id) => [id, 'fail']))), runOf('b', Object.fromEntries(ids(n).map((id) => [id, 'pass']))));
+  // two cases from fail to pass: no spread to measure, and a coin gives that one time in two
+  assert.equal(cmp(2).withinNoise, true);
+  assert.equal(cmp(5).withinNoise, true);
+  // six all the same way: one time in 32
+  assert.equal(cmp(6).withinNoise, false);
+});

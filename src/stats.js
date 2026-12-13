@@ -107,6 +107,49 @@ function taroneThreshold(floors, alpha = 0.05) {
 }
 
 /**
+ * One test for all the cases at once: does the candidate pass less often than the baseline, beyond chance?
+ * Three attempts a side cannot show that one case broke once the cases are tested together, but three
+ * cases that all went from passing to failing leave no doubt, and this is the test that sees it.
+ * `cases` holds `{ a, n1, b, n2 }` per case: the baseline passed `a` of `n1` attempts, the candidate `b` of
+ * `n2`. The statistic adds up how unlikely each drop is alone (minus the log of its one-sided Fisher
+ * p-value, in steps of 0.01) over the cases whose drop is unlikely enough: p of 0.05 or less, or the least
+ * the case could reach when that is more (one attempt a side reaches 0.5 at best). Small drops of flaky
+ * cases add nothing, so they cannot bury one large drop, and a case that got better adds nothing either
+ * (the truncated product method, Zaykin et al. 2002). If nothing changed, each case's attempts could
+ * have fallen on either side, so its share follows the hypergeometric of its passes; adding up those of
+ * every case gives the exact chance of a total this large. Returns `{ p, cases }`, `cases` counting those
+ * that could have moved at all.
+ */
+function dropTest(cases) {
+  const movable = cases.filter(({ a, n1, b, n2 }) => n1 > 0 && n2 > 0 && a + b > 0 && a + b < n1 + n2);
+  if (!movable.length) return { p: 1, cases: 0 };
+  const STEP = 0.01;
+  // a drop's share: its surprise when the case passed less, nothing when it did not
+  const share = (x, n1, n2, m) => {
+    if (!(n2 * x > n1 * (m - x))) return 0;
+    const p = fisherLess(x, n1, m - x, n2);
+    const tau = Math.max(0.05, fisherLessFloor(m, n1, n2));
+    return p <= tau + 1e-12 ? Math.floor(-Math.log(p) / STEP + 1e-9) : 0;
+  };
+  const observed = movable.reduce((t, { a, n1, b, n2 }) => t + share(a, n1, n2, a + b), 0);
+  if (observed === 0) return { p: 1, cases: movable.length };
+  // the distribution of the total, cut at the observed value: the last slot holds everything at or above it
+  let dist = new Array(observed + 1).fill(0);
+  dist[0] = 1;
+  for (const { a, n1, b, n2 } of movable) {
+    const m = a + b;
+    const pmf = [];
+    for (let x = Math.max(0, m - n2); x <= Math.min(n1, m); x++) {
+      pmf.push([share(x, n1, n2, m), Math.exp(lchoose(n1, x) + lchoose(n2, m - x) - lchoose(n1 + n2, m))]);
+    }
+    const next = new Array(observed + 1).fill(0);
+    for (let i = 0; i <= observed; i++) if (dist[i]) for (const [v, p] of pmf) next[Math.min(observed, i + v)] += dist[i] * p;
+    dist = next;
+  }
+  return { p: Math.min(1, dist[observed]), cases: movable.length };
+}
+
+/**
  * How many attempts on each side a case needs before passing all of them and then failing all of them
  * (or the reverse) can reach `threshold`: the smallest n with 1 / C(2n, n) <= threshold.
  */
@@ -189,4 +232,4 @@ function cohenKappa(pairs) {
   return expected === 1 ? null : (observed - expected) / (1 - expected);
 }
 
-module.exports = { wilson, wilsonRate, clusteredRate, pairedDiff, cohenKappa, tQuantile, tCdf, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow, lgamma };
+module.exports = { wilson, wilsonRate, clusteredRate, pairedDiff, cohenKappa, tQuantile, tCdf, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow, dropTest, lgamma };

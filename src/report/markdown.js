@@ -1,16 +1,19 @@
 'use strict';
 // Markdown reports, for a pull request comment or GitHub's job summary ($GITHUB_STEP_SUMMARY).
 
+const { oneLine } = require('../util');
 const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus } = require('./common');
 
 // Agent text goes into a table cell of a pull request comment: no HTML, links, images, mentions or
-// code spans of its own, and no line breaks that end the row.
+// code spans of its own, and no line breaks that end the row. A bare URL would become a link on its own
+// (GitHub links https://... and www. without brackets): a zero-width space keeps it text.
 const esc = (s) =>
-  String(s ?? '')
-    .replace(/\r?\n/g, ' ')
+  oneLine(s)
     .replace(/[\\`*_[\]<>|!#~]/g, (ch) => `\\${ch}`)
     .replace(/&/g, '&amp;')
-    .replace(/@/g, '@\u200b');
+    .replace(/@/g, '@\u200b')
+    .replace(/:\/\//g, ':\u200b//')
+    .replace(/\b(www)\./gi, '$1\u200b.');
 // a case id is letters, digits and . _ : - (checked when the suite loads): safe in a code span as is
 const code = (id) => `\`${String(id).replace(/`/g, '')}\``;
 const ICON = { pass: '✅', fail: '❌', forbidden: '⛔', abstain: '➖', error: '⚠️' };
@@ -45,6 +48,7 @@ function runMarkdown(run, { gate, limit = 50 } = {}) {
   if (s.flaky.length) notes.push(`flaky: ${s.flaky.map(code).join(', ')}`);
   if (s.rerecorded) notes.push(`${s.rerecorded} answer(s) from a recording made more than once`);
   if (run.skipped.length) notes.push(`${run.skipped.length} case(s) skipped (not confirmed)`);
+  if (run.unread && run.unread.length) notes.push(`${run.unread.length} case(s) graded fewer attempts than were recorded`);
   if (notes.length) out.push(`<sub>${notes.join(' · ')}</sub>`, '');
   return out.join('\n');
 }

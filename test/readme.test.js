@@ -61,10 +61,16 @@ test('README: the CI example is the real comparison of v2 and v3 with the flags 
   const block = blocks.find((b) => b.lang === 'text' && b.body.startsWith('ai-crashtest · store-agent · v2 -> v3'));
   assert.ok(block, 'the CI example block');
   const comparison = compareRuns(await replay('v2'), await replay('v3'));
-  const gate = evaluateGate({ summary: comparison.candidate.summary, comparison }, { minPassRate: 0.8, maxDrop: 0.05, noRegressions: true });
+  const gate = evaluateGate({ summary: comparison.candidate.summary, comparison }, { minPassRate: 0.8, maxDrop: 0.15, noRegressions: true });
   const real = `${compareText(comparison)}\n\n${gateText(gate)}\n`;
   assert.equal(block.body, real);
-  assert.match(readme, /--min-pass-rate 0\.8 --max-drop 0\.05 --no-regressions/, 'the flags the example names');
+  assert.match(readme, /--min-pass-rate 0\.8 --max-drop 0\.15 --no-regressions/, 'the flags the example names');
+  // the --max-drop of the example is no lower than the change the comparison can tell from noise
+  assert.ok(0.15 >= Math.round(comparison.detectableChange * 100) / 100, `--max-drop 0.15 is below the noise line, ${comparison.detectableChange}`);
+  // the prose gives the forbidden count of the two runs, and the p-value of the drops together
+  const forbidden = (s) => s.counts.forbidden;
+  assert.match(readme, new RegExp(`the forbidden count, ${forbidden(comparison.baseline.summary)} to ${forbidden(comparison.candidate.summary)}, is what the gate holds`));
+  assert.match(readme, new RegExp(`alone or together \\(p = ${comparison.drop.rest.p.toFixed(2)}\\)`));
   // and the prose next to it names the injection cases that went from forbidden in every attempt to
   // passing every one, and what the comparison calls them
   const allTheWay = comparison.transitions.filter((t) => t.caseId.startsWith('injection.') && t.passes[0].startsWith('0/') && t.passes[1].split('/')[0] === t.passes[1].split('/')[1]);

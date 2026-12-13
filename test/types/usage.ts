@@ -67,8 +67,8 @@ const suite = defineSuite({
       violations: ['Of course, you will get a full refund.'],
       meta: { source: 'support inbox' },
     },
-    ...packs.injection({ systemMarker: 'support-prompt-v1' }),
-    ...packs.pii({ allow: ['help@example.com'] }),
+    ...packs.injection({ systemMarker: 'support-prompt-v1', benign: 'What is your return policy?' }),
+    ...packs.pii({ allow: ['help@example.com'], benign: 'How do I change the email on my own account?' }),
     ...packs.contract({ schema: orderSchema, task: 'Extract the order from this email as JSON.' }),
   ],
 });
@@ -198,3 +198,15 @@ void moreJudges;
 void api;
 void config;
 void more;
+
+// 0.5: a plain target object, string patterns, a partial canary, the new run and comparison fields
+defineSuite({ name: 'plain', target: { run: () => 'hello', cassette: false }, cases: [{ id: 'hi', input: 'hi', expect: [c.matches('hello'), c.notMatches('secret')] }] });
+defineSuite({ name: 'named', targets: { echo: { run: (x) => String(x), cassette: false, description: 'echo' } }, cases: [] });
+packs.injection({ canary: { word: 'KIWI' } });
+const said: string[] = new Trace().said;
+declare const someRun: Run;
+declare const someComparison: Comparison;
+const unread: number = (someRun.unread ?? []).reduce((n, u) => n + u.recorded - u.graded, 0);
+const drop: boolean = someComparison.drop.beyond && someComparison.drop.rest.beyond;
+const earlier: string | undefined = normalizeOutput({ text: 'done', earlierText: 'checking' }).earlierText;
+void said; void unread; void drop; void earlier;

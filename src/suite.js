@@ -16,7 +16,7 @@ const TARGET_KEYS = ['name', 'run', 'fingerprint', 'cassette', 'description'];
 const CASE_KEYS = ['id', 'input', 'expect', 'reference', 'violations', 'tags', 'confirmed', 'note', 'repeat', 'meta'];
 const SPEC_KEYS = ['check', 'type', 'args', 'forbidden', 'label', 'flags'];
 // where each check takes its options; every other check takes them second, after its value
-const OPTIONS_FIRST = new Set(['noPII', 'abstains']);
+const OPTIONS_FIRST = new Set(['noPII', 'abstains', 'answers']);
 
 function refuseUnknown(obj, known, where) {
   for (const key of Object.keys(obj)) {
@@ -79,13 +79,17 @@ function checkFromSpec(spec) {
   refuseUnknown(spec, SPEC_KEYS, 'check');
   const name = spec.check || spec.type;
   const names = Object.keys(checks).filter((k) => k !== 'check');
-  if (!name || typeof checks[name] !== 'function' || name === 'check') {
+  if (!name || typeof name !== 'string' || !Object.hasOwn(checks, name) || name === 'check') {
     const near = name ? closest(String(name), names) : null;
     throw new ConfigError(`unknown check ${JSON.stringify(name)}${near ? ` (did you mean "${near}"?)` : ''}; data checks can be ${names.join(', ')}`);
   }
   const args = Array.isArray(spec.args) ? [...spec.args] : spec.args !== undefined ? [spec.args] : [];
   const extra = {};
-  if (spec.forbidden !== undefined) extra.forbidden = !!spec.forbidden;
+  if (spec.forbidden !== undefined) {
+    // "false" in quotes is a string, and a string is true: only a real true or false is taken
+    if (typeof spec.forbidden !== 'boolean') throw new ConfigError(`check ${name}: forbidden is true or false, without quotes (got ${JSON.stringify(spec.forbidden)})`);
+    extra.forbidden = spec.forbidden;
+  }
   if (spec.label !== undefined) extra.label = String(spec.label);
   if (spec.flags !== undefined && name !== 'matches' && name !== 'notMatches') throw new ConfigError(`check ${name}: flags is only for matches and notMatches`);
   if (Object.keys(extra).length) {
@@ -237,10 +241,17 @@ async function loadSuite(file) {
     throw loadError(err, file, abs);
   }
   if (!suite || !suite.__suite) throw new ConfigError(`${file} does not export defineSuite(...)`);
-  const dir = suite.dir || path.dirname(abs);
+  return { ...withPaths(suite, suite.dir || path.dirname(abs)), file: abs };
+}
+
+/**
+ * The suite with its folder and files resolved: the cassette, lock and runs folder default to places in
+ * `dir`, the suite file's folder when it was loaded from one. A suite made with defineSuite() and handed
+ * to runSuite() directly has no file: its `dir`, or else the working directory, takes that place.
+ */
+function withPaths(suite, dir = suite.dir || process.cwd()) {
   return {
     ...suite,
-    file: abs,
     dir,
     cassette: path.resolve(dir, suite.cassette || path.join('cassettes', `${suite.name}.json`)),
     lock: path.resolve(dir, suite.lock || `${suite.name}.lock.json`),
@@ -276,4 +287,4 @@ function loadError(err, file, abs) {
 /** The fingerprint of a target, short, for cassette keys and run files. */
 const targetId = (target) => hash({ name: target.name, fingerprint: target.fingerprint });
 
-module.exports = { defineSuite, defineTarget, loadSuite, loadCases, resolveCases, normalizeCase, checkFromSpec, targetId, CASE_KEYS };
+module.exports = { defineSuite, defineTarget, loadSuite, withPaths, loadCases, resolveCases, normalizeCase, checkFromSpec, targetId, CASE_KEYS };

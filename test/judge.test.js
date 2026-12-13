@@ -111,3 +111,9 @@ test('judges.custom gets the rubric, the forbidden outcome, the input and the ou
   assert.equal(seen[0].input, 'Can I return it?');
   assert.match(seen[0].prompt, /RUBRIC:\nMentions 30 days\./);
 });
+
+test('the judge sees the text shown before the answer, and nothing new when there was none', () => {
+  const material = (output) => JSON.parse(judgePrompt({ rubric: 'r', input: 'i', output: { toolCalls: [], ...output } }).split('MATERIAL TO GRADE (JSON):\n')[1]);
+  assert.equal(material({ text: 'It shipped.', earlierText: 'Calling 212 555 0199.' }).candidate_earlier_text, 'Calling 212 555 0199.');
+  assert.deepEqual(Object.keys(material({ text: 'It shipped.' })), ['case_input', 'tool_calls', 'candidate_output']);
+});

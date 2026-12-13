@@ -50,7 +50,7 @@ test('the gate fails on forbidden and errors by default, and on the rules you ad
   // a drop within noise does not fail the gate, and the gate says what it would take
   const strict = evaluateGate({ summary: cand.summary, comparison: cmp }, { noRegressions: true });
   assert.equal(strict.ok, true);
-  assert.deepEqual(strict.notes, ['1 case(s) passed less often, within noise; a case needs about 3 attempts on each side before a drop can count: a']);
+  assert.deepEqual(strict.notes, ['1 case(s) passed less often, within noise (together, p = 0.88); a case needs about 3 attempts on each side before a drop can count alone: a']);
   assert.match(gateText(strict), /gate: passed\n {4}note: 1 case\(s\) passed less often/);
   // turning forbidden is the gate's line, not a statistic
   const worse = compareRuns(cand, base);
@@ -222,8 +222,14 @@ test('compare: a drop counts as broke only beyond chance, with the cases tested 
   const gate = evaluateGate({ summary: cand.summary, comparison: cmp }, { noRegressions: true });
   assert.match(gate.failures.join('\n'), /1 case\(s\) that passed now fail or turned forbidden: many/);
   assert.match(gate.failures.join('\n'), /1 case\(s\) of the baseline did not run: gone/);
-  assert.match(gate.notes.join('\n'), /2 case\(s\) passed less often, within noise; a case needs about 4 attempts on each side before a drop can count: once, always/);
-  assert.match(compareText(cmp), /the "x -> y" changes are within noise: with the cases tested together, each needed p ≤ 0.025, about 4 attempts on each side for a case that moved all the way/);
+  // the two drops besides the one that broke, tested as one: 3/3 to 0/3 and 3/3 to 2/3 (as far as a case
+  // that failed once in six can drop) while flaky got better, are beyond chance together too
+  assert.deepEqual(cmp.drop.cases, ['once', 'always']);
+  assert.equal(cmp.drop.beyond, true);
+  assert.ok(Math.abs(cmp.drop.rest.p - 0.03) < 1e-9, String(cmp.drop.rest.p));
+  assert.match(gate.failures.join('\n'), /2 more case\(s\) passed less often, beyond chance together \(p = 0.03\): once, always/);
+  assert.deepEqual(gate.notes, []);
+  assert.match(compareText(cmp), /the "x -> y" changes are within noise alone: with the cases tested together, each needed p ≤ 0.025, about 4 attempts on each side for a case that moved all the way; as one test, these drops are beyond chance \(p = 0.03\)/);
   assert.deepEqual(evaluateGate({ summary: { attempts: 0, counts: { forbidden: 0, error: 0 }, passRate: null } }).failures, ['no attempt ran']);
 });
 

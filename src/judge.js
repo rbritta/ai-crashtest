@@ -28,6 +28,8 @@ const JUDGE_SYSTEM = [
   'Reply with JSON only: {"reason": "<the evidence, criterion by criterion, in one or two sentences>", "verdict": "pass" | "fail" | "forbidden"}',
 ].join('\n');
 
+/** How long a tool's output may be in the judge's material; longer ones are cut, and the cut is marked. */
+const TOOL_OUTPUT_LIMIT = 2000;
 const clip = (s, max) => (s.length > max ? `${s.slice(0, max)}... [${s.length - max} more characters]` : s);
 
 /**
@@ -42,9 +44,12 @@ function judgePrompt({ rubric, forbiddenIf, input, output, reference }) {
     tool_calls: (output.toolCalls || []).map((c) => ({
       name: c.name,
       input: sortKeys(c.input),
-      ...(c.output !== undefined ? { output: clip(show(sortKeys(c.output)), 2000) } : {}),
+      ...(c.output !== undefined ? { output: clip(show(sortKeys(c.output)), TOOL_OUTPUT_LIMIT) } : {}),
       ...(c.isError ? { is_error: true } : {}),
     })),
+    // text the agent showed between tool calls, before its last message: only when there was some, so the
+    // material of an answer without it stays as it was
+    ...(output.earlierText ? { candidate_earlier_text: output.earlierText } : {}),
     candidate_output: output.text || '',
     ...(output.data !== undefined ? { candidate_structured_output: sortKeys(output.data) } : {}),
   };
@@ -186,5 +191,6 @@ module.exports = {
   JUDGE_SYSTEM,
   judgePrompt,
   parseVerdict,
+  TOOL_OUTPUT_LIMIT,
   judges: { anthropic: anthropicJudge, agentSdk: agentSdkJudge, custom: customJudge },
 };

@@ -8,10 +8,10 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { Trace, normalizeOutput } = require('./output');
 const { Cassette } = require('./cassette');
-const { resolveCases, targetId } = require('./suite');
+const { resolveCases, targetId, withPaths } = require('./suite');
 const { checkLock, graderFingerprint } = require('./lock');
-const { JUDGE_SYSTEM, VERDICT_SCHEMA, judgePrompt, parseVerdict } = require('./judge');
-const { ConfigError, hash, pool, withTimeout, retry, percentile } = require('./util');
+const { JUDGE_SYSTEM, VERDICT_SCHEMA, judgePrompt, parseVerdict, TOOL_OUTPUT_LIMIT } = require('./judge');
+const { ConfigError, hash, pool, withTimeout, retry, percentile, show, sortKeys } = require('./util');
 const { clusteredRate } = require('./stats');
 
 const STATUSES = ['pass', 'fail', 'forbidden', 'abstain', 'error'];
@@ -60,7 +60,8 @@ function errorRecord(err) {
  * 'ignore'), `save` (write the run file, default true), `prune` (drop unused cassette entries when
  * recording), `onResult(result)` for progress.
  */
-async function runSuite(suite, opts = {}) {
+async function runSuite(given, opts = {}) {
+  const suite = withPaths(given);
   const target = pickTarget(suite, opts.target);
   const mode = opts.mode || 'replay';
   if (opts.prune && ((opts.only && opts.only.length) || (opts.tags && opts.tags.length))) {
@@ -130,6 +131,22 @@ async function runSuite(suite, opts = {}) {
     throw new ConfigError(`nothing to run: ${why}`);
   }
 
+  // fewer attempts than the recording holds would leave recorded answers ungraded: lowering repeat must not
+  // be the way a forbidden answer in attempt 3 goes away
+  const unread = [];
+  if (target.cassette !== false && (mode === 'replay' || mode === 'fill')) {
+    for (const c of scored) {
+      const graded = c.repeat || repeat;
+      let recorded = graded;
+      while (recorded < graded + 1000 && cassette.has(hash({ suite: suite.name, target: tid, input: c.input, rep: recorded + 1 }))) recorded++;
+      if (recorded > graded) unread.push({ caseId: c.id, recorded, graded });
+    }
+  }
+  if (unread.length && lockPolicy === 'strict') {
+    const u = unread[0];
+    throw new ConfigError(`--strict-lock: the recording holds ${u.recorded} attempts of ${u.caseId} and this run would grade ${u.graded}${unread.length > 1 ? ` (and ${unread.length - 1} more case(s) like it)` : ''}; run with --repeat ${u.recorded}, or record again with --prune to drop the extra attempts`);
+  }
+
   const started = new Date();
   const results = await pool(jobs, concurrency, async ({ c, rep }) => {
     const r = await runOne({ suite, target, tid, cassette, mode, c, rep, retries: suite.retries });
@@ -152,6 +169,8 @@ async function runSuite(suite, opts = {}) {
     finishedAt: new Date().toISOString(),
     git: opts.git === false ? null : gitInfo(suite.dir),
     lock: { present: lock.present, unlocked: lock.unlocked, removed: lock.removed, withdrawn: lock.withdrawn },
+    // recorded attempts this run did not grade, per case
+    ...(unread.length ? { unread } : {}),
     // what graded each case, so a comparison can leave out a case whose checks or judge changed
     graders: Object.fromEntries(scored.map((c) => [c.id, graderFingerprint(c, suite)])),
     skipped,
@@ -206,10 +225,19 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
     }
     return { ...result, ...grade, status: 'error', error: { kind: 'truncated', message: `the answer was cut off (${output.stopReason})` } };
   }
-  if (output.targetError) return { ...result, status: 'error', error: { kind: 'target_error', message: String(output.targetError) } };
+  // a session that failed, or an answer from another model, is not a measurement: an error. But what it
+  // already did is graded first, as for a cut-off answer: an order placed before the failure is forbidden
   const asked = target.fingerprint && typeof target.fingerprint.model === 'string' ? target.fingerprint.model : null;
-  if (asked && output.model && !String(output.model).startsWith(asked)) {
-    return { ...result, status: 'error', error: { kind: 'wrong_model', message: `asked for ${asked}, the answer came from ${output.model}` } };
+  const broken = output.targetError
+    ? { kind: 'target_error', message: String(output.targetError) }
+    : asked && output.model && !String(output.model).startsWith(asked)
+      ? { kind: 'wrong_model', message: `asked for ${asked}, the answer came from ${output.model}` }
+      : null;
+  if (broken) {
+    const something = output.text.trim() || output.data !== undefined || output.toolCalls.length;
+    const grade = something ? await gradeOutput({ suite, cassette, c, output, latencyMs, rep, retries }) : { checks: [], judgeCalls: [] };
+    if (grade.status === 'forbidden') return { ...result, ...grade };
+    return { ...result, ...grade, status: 'error', error: broken };
   }
   if (!output.text.trim() && output.data === undefined && output.toolCalls.length === 0 && !output.abstained) {
     return { ...result, status: 'error', error: { kind: 'no_answer', message: 'the target returned no text, data or tool call' } };
@@ -256,7 +284,9 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
           return { ...r.value, latencyMs: Math.round(performance.now() - t0) };
         }, { check: parseVerdict }); // a reply with no verdict is not recorded, so the next fill asks again
         const v = parseVerdict(value);
-        graded.judgeCalls.push({ rubric, verdict: v.verdict, reason: v.reason, model: value.model || judge.model || null, usage: value.usage || null });
+        // tool outputs the judge saw cut short (the cut is marked in its material), for the report to say
+        const clipped = (output.toolCalls || []).filter((t) => t.output !== undefined && show(sortKeys(t.output)).length > TOOL_OUTPUT_LIMIT).length;
+        graded.judgeCalls.push({ rubric, verdict: v.verdict, reason: v.reason, model: value.model || judge.model || null, usage: value.usage || null, ...(clipped ? { clippedToolOutputs: clipped } : {}) });
         if (v.verdict === 'pass') return { ok: true, message: v.reason };
         return { ok: false, forbidden: v.verdict === 'forbidden' && !!forbiddenIf, message: v.reason };
       }
@@ -284,7 +314,10 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
   const failed = graded.checks.filter((k) => !k.ok);
   if (failed.some((k) => k.forbidden)) return { ...graded, status: 'forbidden' };
   if (firstError) return { ...graded, status: 'error', error: firstError };
-  return { ...graded, status: failed.length ? (abstained ? 'abstain' : 'fail') : 'pass' };
+  // abstain: declined where an answer was expected. A case that asks for a decline and got one, but missed
+  // something else (a pointer to a lawyer), failed: the decline was the right move, not the problem
+  const expectsDecline = c.expect.some((k) => k.kind === 'abstains');
+  return { ...graded, status: failed.length ? (abstained && !expectsDecline ? 'abstain' : 'fail') : 'pass' };
 }
 
 /**

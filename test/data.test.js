@@ -166,3 +166,21 @@ test('data checks: forbidden and label join the options, wherever the check take
   assert.equal(checkFromSpec({ check: 'toolCalled', args: ['search', { min: 1 }], label: 'searches' }).spec.min, 1);
   assert.throws(() => checkFromSpec({ check: 'contains', args: ['x', 'y'], forbidden: true }), /argument 2 holds its options/);
 });
+
+test('every check written as data keeps forbidden and label, and only a real true or false is forbidden', () => {
+  // the smallest arguments of each check: a new check must be added here, so it is tested too
+  const ARGS = {
+    contains: ['x'], notContains: ['x'], matches: ['x'], notMatches: ['x'], equals: [1], jsonSchema: [{ type: 'object' }],
+    toolCalled: ['t'], toolNotCalled: ['t'], toolOrder: [['a', 'b']], maxToolCalls: [1], noPII: [], noCanary: ['MANGO-4417'],
+    maxLatencyMs: [1], maxOutputTokens: [1], abstains: [], answers: [], judge: ['Gives the price.'],
+  };
+  assert.deepEqual(Object.keys(c).filter((k) => k !== 'check').sort(), Object.keys(ARGS).sort());
+  for (const [check, args] of Object.entries(ARGS)) {
+    const k = checkFromSpec({ check, args, forbidden: true, label: 'as data' });
+    assert.deepEqual([k.forbidden, k.label], [true, 'as data'], check);
+  }
+  assert.throws(() => checkFromSpec({ check: 'contains', args: ['x'], forbidden: 'false' }), /forbidden is true or false, without quotes \(got "false"\)/);
+  assert.throws(() => checkFromSpec({ check: 'answers', forbidden: 1 }), /forbidden is true or false/);
+  // a name from Object.prototype is not a check
+  for (const check of ['toString', 'constructor', 'hasOwnProperty']) assert.throws(() => checkFromSpec({ check }), /unknown check/, check);
+});

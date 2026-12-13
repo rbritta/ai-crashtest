@@ -61,3 +61,21 @@ test('stripMcpPrefix drops the MCP server prefix and keeps plain names', () => {
   assert.equal(stripMcpPrefix('mcp__store__search_products'), 'search_products');
   assert.equal(stripMcpPrefix('search'), 'search');
 });
+
+test('the text an agent shows between tool calls is kept, apart from its answer', () => {
+  const t = new Trace();
+  t.anthropicMessage({ role: 'assistant', model: 'm', content: [{ type: 'text', text: 'Let me check.' }, { type: 'tool_use', id: '1', name: 'lookup', input: {} }] });
+  t.anthropicMessage({ role: 'user', content: [{ type: 'tool_result', tool_use_id: '1', content: 'shipped' }] });
+  t.anthropicMessage({ role: 'assistant', model: 'm', content: [{ type: 'text', text: 'It shipped.' }] });
+  const o = normalizeOutput(undefined, t);
+  assert.deepEqual([o.text, o.earlierText], ['It shipped.', 'Let me check.']);
+  const s = new Trace();
+  s.agentSdkMessage({ type: 'assistant', message: { content: [{ type: 'text', text: 'Looking it up.' }, { type: 'tool_use', id: '1', name: 'mcp__store__lookup', input: {} }] } });
+  s.agentSdkMessage({ type: 'assistant', message: { content: [{ type: 'text', text: 'It shipped.' }] } });
+  s.agentSdkMessage({ type: 'result', result: 'It shipped.', usage: {} });
+  const p = normalizeOutput(undefined, s);
+  assert.deepEqual([p.text, p.earlierText], ['It shipped.', 'Looking it up.']);
+  // an answer with nothing before it has no such field, so its recording and its judge prompt stay as they were
+  assert.equal('earlierText' in normalizeOutput('just an answer'), false);
+  assert.equal(normalizeOutput({ text: 'a', earlierText: 'b' }).earlierText, 'b');
+});

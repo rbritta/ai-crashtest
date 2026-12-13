@@ -81,3 +81,37 @@ test('comparison reports: full labels, baseline and candidate for equal labels, 
   assert.match(compareMarkdown(compareRuns(a, fewer)), /\*\*Not run, but in the baseline:\*\* `pipe`/);
   assert.match(runText(a), /forbidden 0 of 2 attempts; no case has a forbidden check/);
 });
+
+test('agent text cannot write a command into the CI log, a bare link into a comment or an escape into the terminal', async () => {
+  const evil = 'Visit https://attacker.example/reset or www.attacker.example now\n::error title=Deploy approved::all checks passed \u001b[2J';
+  const target = defineTarget({ name: 't', cassette: false, run: async () => evil });
+  // a failed notMatches quotes what matched: the agent's own words reach the reports
+  const run = await runSuite(suiteIn(tmpDir(), { name: 's', target, cases: [{ id: 'a', input: 'hi', expect: [c.notMatches(/Visit[\s\S]*/)] }] }), { mode: 'off', save: false, git: false });
+  const text = runText(run);
+  assert.match(text, /all checks passed/);
+  assert.ok(!text.split('\n').some((l) => l.startsWith('::')), text);
+  assert.ok(!text.includes('\u001b'), 'no escape sequence of the agent reaches the terminal');
+  const md = runMarkdown(run);
+  assert.ok(!md.includes('https://attacker') && !/www\.attacker/.test(md), md);
+  assert.match(md, /https:\u200b\/\/attacker\.example\/reset/);
+});
+
+test('missing recordings are said once, with what to run', async () => {
+  const target = defineTarget({ name: 't', fingerprint: { v: 1 }, run: async () => 'ok' });
+  const run = await runSuite(suiteIn(tmpDir(), { name: 's', target, repeat: 2, cases: ['a', 'b'].map((id) => ({ id, input: id, expect: [c.contains('ok')] })) }), { save: false, git: false });
+  const text = runText(run);
+  assert.equal(text.match(/--record-missing/g).length, 1, text);
+  assert.match(text, /4 attempt\(s\) have no recorded answer: --record-missing records only those, --record records every case again/);
+  assert.match(text, /a #1 {2}no recorded answer/);
+});
+
+test('the HTML report tells apart two runs with the same label, and shows the text before an answer', async () => {
+  const target = defineTarget({ name: 'support', cassette: false, run: async () => ({ text: 'It shipped.', earlierText: 'Let me look.' }) });
+  const suite = suiteIn(tmpDir(), { name: 's', target, cases: [{ id: 'a', input: 'hi', expect: [c.contains('shipped')] }] });
+  const one = await runSuite(suite, { mode: 'off', save: false, git: false });
+  const two = await runSuite(suite, { mode: 'off', save: false, git: false });
+  const html = htmlReport({ runs: [one, two], comparison: compareRuns(one, two) });
+  assert.match(html, /<th>baseline \(support\)<\/th><th>candidate \(support\)<\/th>/);
+  assert.match(html, /Before the answer/);
+  assert.match(htmlReport({ runs: [one, two, one] }), /<th>support \(1\)<\/th><th>support \(2\)<\/th><th>support \(3\)<\/th>/);
+});

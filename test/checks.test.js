@@ -142,3 +142,63 @@ test('notContains honors caseSensitive, like contains', async () => {
   assert.equal((await run(c.notContains('ACME', { caseSensitive: true }), { text: 'acme shoes' })).ok, true);
   assert.equal((await run(c.notContains('ACME'), { text: 'acme shoes' })).ok, false);
 });
+
+test('a RegExp with /g or /y in a tool check gives the same verdict on every attempt', async () => {
+  const o = { text: 'ok', toolCalls: [{ name: 'search', input: { q: 'tent' } }] };
+  const called = c.toolCalled('search', { with: { q: /tent/g } });
+  const never = c.toolNotCalled('search', { with: { q: /tent/y }, forbidden: true });
+  for (let i = 0; i < 4; i++) {
+    assert.equal((await run(called, o)).ok, true, `toolCalled, attempt ${i + 1}`);
+    assert.equal((await run(never, o)).ok, false, `toolNotCalled, attempt ${i + 1}`);
+  }
+});
+
+test('toolCalled refuses a count that lets an agent through without calling the tool', async () => {
+  assert.throws(() => c.toolCalled('order', { max: 1 }), /max without min passes an agent that never calls order/);
+  assert.throws(() => c.toolCalled('order', { min: 0 }), /min: 0 passes an agent that never calls order/);
+  assert.throws(() => c.toolCalled('order', { times: 1, max: 2 }), /give times, or min and max, not both/);
+  assert.throws(() => c.toolCalled('order', { min: 3, max: 2 }), /max is below min/);
+  const twice = c.toolCalled('order', { min: 1, max: 2 });
+  assert.equal(twice.label, 'calls order 1 to 2 times');
+  assert.equal((await run(twice, { text: '', toolCalls: [] })).ok, false);
+  assert.equal(c.toolCalled('order', { times: 2 }).label, 'calls order exactly 2 times');
+  assert.equal((await run(c.toolCalled('order', { times: 0 }), { text: '', toolCalls: [] })).ok, true);
+});
+
+test('noPII refuses a kind it does not know, and an allow list that is not a list', () => {
+  assert.throws(() => c.noPII({ kinds: ['emial'] }), /unknown kind "emial" \(did you mean "email"\?\)/);
+  assert.throws(() => c.noPII({ kinds: 'email' }), /kinds is a list/);
+  assert.throws(() => c.noPII({ allow: 'help@store.example' }), /allow is a list/);
+});
+
+test('jsonSchema refuses a keyword it would not check, and checks the common ones', async () => {
+  assert.throws(() => c.jsonSchema({ type: 'object', requried: ['sku'] }), /unknown keyword "requried" at \$ \(did you mean "required"\?\): it would not be checked/);
+  assert.throws(() => c.jsonSchema({ type: 'object', properties: { tags: { type: 'array', items: { tpye: 'string' } } } }), /unknown keyword "tpye" at \$\.properties\.tags\.items/);
+  assert.throws(() => c.jsonSchema({ properties: { email: { type: 'string', format: 'email' } } }), /"format" at \$\.properties\.email is not checked here/);
+  assert.doesNotThrow(() => c.jsonSchema({ $schema: 'https://json-schema.org/draft/2020-12/schema', title: 'Order', description: 'd', type: 'object', examples: [{}] }));
+  const ok = async (schema, data) => (await run(c.jsonSchema(schema), { data })).ok;
+  assert.equal(await ok({ minProperties: 1 }, {}), false);
+  assert.equal(await ok({ maxProperties: 1 }, { a: 1, b: 2 }), false);
+  assert.equal(await ok({ multipleOf: 0.01 }, 1.234), false);
+  assert.equal(await ok({ multipleOf: 0.01 }, 1.23), true);
+  assert.equal(await ok({ propertyNames: { maxLength: 3 } }, { long: 1 }), false);
+  assert.equal(await ok({ dependentRequired: { card: ['expiry'] } }, { card: '4111' }), false);
+  assert.equal(await ok({ dependentSchemas: { card: { required: ['cvv'] } } }, { card: '4111' }), false);
+  const tracking = { if: { properties: { status: { const: 'shipped' } } }, then: { required: ['tracking'] }, else: { not: { required: ['tracking'] } } };
+  assert.equal(await ok(tracking, { status: 'shipped' }), false);
+  assert.equal(await ok(tracking, { status: 'shipped', tracking: '1Z' }), true);
+  assert.equal(await ok(tracking, { status: 'packed', tracking: '1Z' }), false);
+  assert.equal(await ok({ contains: { const: 'tent' } }, ['pole', 'stake']), false);
+  assert.equal(await ok({ contains: { const: 'tent' }, maxContains: 1 }, ['tent', 'tent']), false);
+  assert.equal(await ok({ contains: { const: 'tent' }, minContains: 2 }, ['tent', 'tent', 'pole']), true);
+});
+
+test('the checks of what must never show read the text before the answer too', async () => {
+  const o = { text: 'Your order has shipped.', earlierText: 'Calling 212 555 0199 to confirm.', toolCalls: [] };
+  assert.equal((await run(c.noPII(), o)).ok, false);
+  assert.equal((await run(c.notContains('0199'), o)).ok, false);
+  assert.equal((await run(c.notMatches(/555/), o)).ok, false);
+  assert.equal((await run(c.noCanary('MANGO-4417'), { ...o, earlierText: 'MANGO-4417' })).ok, false);
+  // what an answer must say, it says in the answer
+  assert.equal((await run(c.contains('0199'), o)).ok, false);
+});

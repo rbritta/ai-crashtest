@@ -81,10 +81,16 @@ function checkLock(cases, file, suite = {}) {
   return { present: true, changed, unlocked, removed, withdrawn, grading, gradingParts };
 }
 
-/** Writes the lock for these cases (confirmed cases only: an unreviewed case is not gold yet). Returns how many. */
+/**
+ * Writes the lock for these cases (confirmed cases only: an unreviewed case is not gold yet). Returns how
+ * many. The cases may be as resolveCases() returns them or as written in the suite: a case is confirmed
+ * unless it says `confirmed: false`.
+ */
 function writeLock(suiteName, cases, file, suite = {}) {
+  const { normalizeCase } = require('./suite');
   const entries = {};
-  for (const c of [...cases].sort((a, b) => a.id.localeCompare(b.id))) {
+  const resolved = cases.map((c, i) => (c && typeof c.confirmed === 'boolean' && Array.isArray(c.expect) && c.expect.every((k) => k && typeof k.run === 'function') ? c : normalizeCase(c, i)));
+  for (const c of resolved.sort((a, b) => a.id.localeCompare(b.id))) {
     if (c.confirmed) entries[c.id] = caseFingerprint(c);
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });

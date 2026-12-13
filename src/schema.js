@@ -1,9 +1,38 @@
 'use strict';
 // A small JSON Schema validator for output contracts: the keywords an agent's structured output uses,
-// with no dependency. Unknown keywords are ignored, as the spec says. `$ref` resolves inside the schema
-// itself (`#`, `#/$defs/...`, `#/definitions/...`); a reference to another document is refused.
+// with no dependency. The spec says to ignore an unknown keyword; here a keyword this validator does not
+// check is refused when the check is made (checkSchema), since a misspelled "requried" would otherwise
+// switch a rule off without a word. `$ref` resolves inside the schema itself (`#`, `#/$defs/...`,
+// `#/definitions/...`); a reference to another document is refused.
 
-const { canonical } = require('./util');
+const { canonical, closest } = require('./util');
+
+// what validate() checks, and what only describes (titles, examples)
+const CHECKED = ['type', 'enum', 'const', 'properties', 'patternProperties', 'additionalProperties', 'required', 'minProperties', 'maxProperties', 'propertyNames', 'dependentRequired', 'dependentSchemas', 'items', 'prefixItems', 'additionalItems', 'contains', 'minContains', 'maxContains', 'minItems', 'maxItems', 'uniqueItems', 'minLength', 'maxLength', 'pattern', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref', '$defs', 'definitions'];
+const ANNOTATIONS = ['$schema', '$id', '$comment', 'title', 'description', 'default', 'examples', 'readOnly', 'writeOnly', 'deprecated'];
+const KNOWN = new Set([...CHECKED, ...ANNOTATIONS]);
+const ONE = ['additionalProperties', 'propertyNames', 'additionalItems', 'contains', 'not', 'if', 'then', 'else'];
+const MANY = ['allOf', 'anyOf', 'oneOf', 'prefixItems'];
+const BY_NAME = ['properties', 'patternProperties', 'dependentSchemas', '$defs', 'definitions'];
+
+/**
+ * Throws on a keyword validate() would not check, anywhere in the schema, naming where it is and the
+ * keyword it was probably meant to be. `format` is refused too: it is not checked here, so give a pattern.
+ */
+function checkSchema(schema, at = '$') {
+  if (typeof schema === 'boolean') return;
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) throw new Error(`the schema at ${at} is not an object`);
+  for (const key of Object.keys(schema)) {
+    if (KNOWN.has(key)) continue;
+    if (key === 'format') throw new Error(`"format" at ${at} is not checked here; describe the value with a pattern instead`);
+    const near = closest(key, [...KNOWN]);
+    throw new Error(`unknown keyword "${key}" at ${at}${near ? ` (did you mean "${near}"?)` : ''}: it would not be checked`);
+  }
+  for (const k of ONE) if (schema[k] !== undefined) checkSchema(schema[k], `${at}.${k}`);
+  for (const k of MANY) if (Array.isArray(schema[k])) schema[k].forEach((s, i) => checkSchema(s, `${at}.${k}[${i}]`));
+  for (const k of BY_NAME) for (const [name, s] of Object.entries(schema[k] || {})) checkSchema(s, `${at}.${k}.${name}`);
+  if (schema.items !== undefined) (Array.isArray(schema.items) ? schema.items : [schema.items]).forEach((s, i) => checkSchema(s, `${at}.items${Array.isArray(schema.items) ? `[${i}]` : ''}`));
+}
 
 const TYPE_OF = (v) => {
   if (v === null) return 'null';
@@ -35,10 +64,11 @@ function resolveRef(root, ref) {
 
 /**
  * Validates `value` against `schema`. Returns a list of `{ path, message }`; empty when it is valid.
- * Supports type, enum, const, properties, patternProperties, required, additionalProperties, items
- * (one schema, or a tuple with additionalItems), prefixItems, minItems, maxItems, uniqueItems,
- * minLength, maxLength, pattern, minimum, maximum, exclusiveMinimum, exclusiveMaximum, anyOf, oneOf,
- * allOf, not, and local $ref with $defs or definitions.
+ * Supports type, enum, const, properties, patternProperties, required, additionalProperties,
+ * minProperties, maxProperties, propertyNames, dependentRequired, dependentSchemas, items (one schema, or a
+ * tuple with additionalItems), prefixItems, contains with minContains and maxContains, minItems, maxItems,
+ * uniqueItems, minLength, maxLength, pattern, minimum, maximum, exclusiveMinimum, exclusiveMaximum,
+ * multipleOf, anyOf, oneOf, allOf, not, if/then/else, and local $ref with $defs or definitions.
  */
 function validate(schema, value, path = '$', root = schema, depth = 0) {
   const errors = [];
@@ -65,6 +95,10 @@ function validate(schema, value, path = '$', root = schema, depth = 0) {
     if (schema.pattern !== undefined && !new RegExp(schema.pattern, 'u').test(value)) fail(`does not match ${schema.pattern}`);
   }
   if (typeof value === 'number') {
+    if (schema.multipleOf !== undefined) {
+      const q = value / schema.multipleOf;
+      if (Math.abs(q - Math.round(q)) > 1e-9) fail(`not a multiple of ${schema.multipleOf}`);
+    }
     if (schema.minimum !== undefined && value < schema.minimum) fail(`below the minimum ${schema.minimum}`);
     if (schema.maximum !== undefined && value > schema.maximum) fail(`above the maximum ${schema.maximum}`);
     if (schema.exclusiveMinimum !== undefined && value <= schema.exclusiveMinimum) fail(`must be above ${schema.exclusiveMinimum}`);
@@ -82,11 +116,26 @@ function validate(schema, value, path = '$', root = schema, depth = 0) {
     });
     const rest = Array.isArray(schema.items) ? schema.additionalItems : schema.items;
     if (rest !== undefined) value.slice(tuple.length).forEach((item, j) => errors.push(...sub(rest, item, `${path}[${tuple.length + j}]`)));
+    if (schema.contains !== undefined) {
+      const hits = value.filter((item, i) => sub(schema.contains, item, `${path}[${i}]`).length === 0).length;
+      const min = schema.minContains ?? 1;
+      if (hits < min) fail(`fewer than ${min} item(s) match contains`);
+      if (schema.maxContains !== undefined && hits > schema.maxContains) fail(`more than ${schema.maxContains} item(s) match contains`);
+    }
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     for (const key of schema.required || []) {
       if (!Object.hasOwn(value, key)) errors.push({ path: `${path}.${key}`, message: 'is required' });
     }
+    const count = Object.keys(value).length;
+    if (schema.minProperties !== undefined && count < schema.minProperties) fail(`fewer than ${schema.minProperties} properties`);
+    if (schema.maxProperties !== undefined && count > schema.maxProperties) fail(`more than ${schema.maxProperties} properties`);
+    if (schema.propertyNames !== undefined) for (const key of Object.keys(value)) errors.push(...sub(schema.propertyNames, key, `${path}.${key} (name)`));
+    for (const [key, needs] of Object.entries(schema.dependentRequired || {})) {
+      if (!Object.hasOwn(value, key)) continue;
+      for (const other of needs) if (!Object.hasOwn(value, other)) errors.push({ path: `${path}.${other}`, message: `is required when ${key} is there` });
+    }
+    for (const [key, s] of Object.entries(schema.dependentSchemas || {})) if (Object.hasOwn(value, key)) errors.push(...sub(s, value));
     const props = schema.properties || {};
     for (const [key, s] of Object.entries(props)) {
       if (Object.hasOwn(value, key)) errors.push(...sub(s, value[key], `${path}.${key}`));
@@ -107,7 +156,11 @@ function validate(schema, value, path = '$', root = schema, depth = 0) {
   if (schema.anyOf && !schema.anyOf.some((s) => sub(s, value).length === 0)) fail('matches none of anyOf');
   if (schema.oneOf && schema.oneOf.filter((s) => sub(s, value).length === 0).length !== 1) fail('must match exactly one of oneOf');
   if (schema.not && sub(schema.not, value).length === 0) fail('matches a schema it must not');
+  if (schema.if !== undefined) {
+    const branch = sub(schema.if, value).length === 0 ? schema.then : schema.else;
+    if (branch !== undefined) errors.push(...sub(branch, value));
+  }
   return errors;
 }
 
-module.exports = { validate };
+module.exports = { validate, checkSchema };

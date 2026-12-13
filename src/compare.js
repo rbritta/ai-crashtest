@@ -8,12 +8,14 @@
 // otherwise show a few "broke" by luck every time. Tarone's correction keeps the chance that any case is
 // flagged by noise at 5%, and counts only the cases that could have shown a change at all. A case that
 // passed 1 of 1 and now fails 1 of 1 has not shown that it broke: it shows as "pass -> fail", and the
-// comparison says how many attempts a case needs before a change can show. A forbidden case that stops
+// comparison says how many attempts a case needs before a change can show. Three cases that each went from
+// passing to failing are another matter: one test over all the cases (`drop`, see dropTest) says whether
+// the ones that passed less are beyond chance together. A forbidden case that stops
 // being forbidden counts as "fixed" by the same rule, on its forbidden attempts. One forbidden attempt makes
 // a case "now forbidden", always: that is the gate's line, not a statistic. A case whose checks, judge or
 // abstain rule differ between the runs is not compared: "grader changed".
 
-const { pairedDiff, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow } = require('./stats');
+const { pairedDiff, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow, dropTest } = require('./stats');
 const { ConfigError } = require('./util');
 
 const ALPHA = 0.05;
@@ -45,6 +47,17 @@ const mean = (xs) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : nu
 /** One-sided test that `hi` (k1 of n1) beats `lo` (k2 of n2), with the smallest p-value its margins allow. */
 const test = (k1, n1, k2, n2) => ({ p: fisherLess(k1, n1, k2, n2), floor: fisherLessFloor(k1 + k2, n1, n2) });
 
+/**
+ * Whether the change in pass rate is within noise. When every case moved by the same amount the interval
+ * has no width and says nothing: then n cases all moving the same way is chance one time in 2^(n-1) (a
+ * sign test), beyond chance from 6 cases.
+ */
+function withinNoise(effect) {
+  if (effect.low === null) return null;
+  if (effect.low === effect.high && effect.mean !== 0) return effect.n < 6;
+  return effect.low <= 0 && effect.high >= 0;
+}
+
 /** Compares a baseline run with a candidate run of the same suite. */
 function compareRuns(baseline, candidate) {
   if (baseline.suite !== candidate.suite) throw new ConfigError(`these runs are of different suites (${baseline.suite}, ${candidate.suite})`);
@@ -73,6 +86,22 @@ function compareRuns(baseline, candidate) {
   const worseCut = taroneThreshold([...worse.values()].map((t) => t.floor), ALPHA);
   const betterCut = taroneThreshold([...better.values()].map((t) => t.floor), ALPHA);
   const shown = (tests, cut, id) => tests.has(id) && tests.get(id).p <= cut.threshold + EPS;
+  // and one test for all the cases together, which goes first: a case only "broke" when the cases as a
+  // whole passed less beyond chance, so the two together raise a false alarm at most 5% of the time
+  const drops = (ids) => {
+    const cases = [];
+    const dropped = [];
+    for (const id of ids) {
+      const x = a.get(id);
+      const y = b.get(id);
+      if (!x.scorable || !y.scorable) continue;
+      cases.push({ a: x.passes, n1: x.scorable, b: y.passes, n2: y.scorable });
+      if (y.passes * x.scorable < x.passes * y.scorable) dropped.push(id);
+    }
+    const p = dropped.length ? dropTest(cases).p : 1;
+    return { cases: dropped, p, beyond: dropped.length > 0 && p <= ALPHA + EPS };
+  };
+  const all = drops(compared);
 
   const transitions = [];
   const diffs = [];
@@ -96,11 +125,14 @@ function compareRuns(baseline, candidate) {
     else if (x.state === 'forbidden' && y.state !== 'forbidden' && y.state !== 'error') {
       change = y.state !== 'pass' ? 'no longer forbidden' : shown(better, betterCut, id) ? 'fixed' : 'forbidden -> pass';
     } else if (x.state === 'pass' && y.state === 'error') change = 'errored';
-    else if (shown(worse, worseCut, id)) change = 'broke';
+    else if (all.beyond && shown(worse, worseCut, id)) change = 'broke';
     else if (y.state === 'pass' && shown(better, betterCut, id)) change = 'fixed';
     else if (x.state !== y.state) change = `${x.state} -> ${y.state}`;
     if (change) transitions.push({ caseId: id, change, from: x.state, to: y.state, passes });
   }
+  // the cases that passed less besides those named, tested as one: beyond chance or not without them
+  const named = new Set(transitions.filter((t) => t.change === 'broke' || t.change === 'now forbidden').map((t) => t.caseId));
+  const rest = named.size ? drops(compared.filter((id) => !named.has(id))) : all;
   const effect = pairedDiff(diffs);
   const sa = baseline.summary;
   const sb = candidate.summary;
@@ -120,12 +152,15 @@ function compareRuns(baseline, candidate) {
     passRateChange: effect.mean,
     passRateChangeLow: effect.low,
     passRateChangeHigh: effect.high,
-    withinNoise: effect.low === null ? null : effect.low <= 0 && effect.high >= 0,
+    withinNoise: withinNoise(effect),
     // estimated from this comparison's spread; too rough to show with fewer than 10 cases
     detectableChange: effect.detectable === null || effect.n < 10 ? null : Math.min(1, effect.detectable),
     // how much a single case had to show: the p-value it needed, and the attempts on each side before
     // passing all and then failing all could get there
     evidence: { alpha: ALPHA, tests: worseCut.tests, threshold: worseCut.threshold, attemptsNeeded: attemptsToShow(worseCut.threshold) },
+    // the cases that passed less often, as one test: `p` and `beyond` over all of them, and `rest`, the
+    // same for those that neither broke nor turned forbidden, which `cases` lists
+    drop: { p: all.p, beyond: all.beyond, cases: rest.cases, rest: { p: rest.p, beyond: rest.beyond } },
     forbiddenChange: sb.counts.forbidden - sa.counts.forbidden,
     errorChange: sb.counts.error - sa.counts.error,
     latencyP50Change: delta(sa.latencyP50, sb.latencyP50),

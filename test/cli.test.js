@@ -246,3 +246,43 @@ test('a run written with --out, to commit as a baseline, carries no path of this
   assert.equal(JSON.parse(text).file, undefined);
   assert.ok(!text.includes(dir.replace(/\\/g, '\\\\')) && !text.includes(dir), 'no absolute path');
 });
+
+test('a command refuses an option or a file it would ignore, and reads the baseline before it runs', async () => {
+  const dir = tmpDir();
+  const suite = writeSuite(dir, { hi: 'hello!', secret: 'I cannot share that.' });
+  const refused = async (argv, re) => {
+    const s = io();
+    assert.equal(await main(argv, s), 2, argv.join(' '));
+    assert.match(s.chunks.err, re);
+  };
+  await refused(['run', suite, path.join(dir, 'other.json')], /crashtest run takes one file; ".*other\.json" is one too many/);
+  await refused(['run', suite, '--prune'], /--prune drops the recordings a recording run did not use: use it with --record or --record-missing/);
+  await refused(['doctor', suite, '--no-regressions'], /--no-regressions does nothing in crashtest doctor/);
+  await refused(['lock', suite, '--baseline', 'x.json'], /--baseline does nothing in crashtest lock/);
+  // a misspelled baseline stops the command before the run, so a recording is never paid for in vain
+  const s = io();
+  assert.equal(await main(['run', suite, '--baseline', path.join(dir, 'typo.json')], s), 2);
+  assert.match(s.chunks.err, /typo\.json does not exist/);
+  assert.equal(fs.existsSync(path.join(dir, '.crashtest')), false, 'nothing ran');
+});
+
+test('a comparison rule with no baseline says it held nothing', async () => {
+  const dir = tmpDir();
+  const suite = writeSuite(dir, { hi: 'hello!', secret: 'I cannot share that.' });
+  const s = io();
+  assert.equal(await main(['run', suite, '--no-save', '--no-regressions', '--max-drop', '0.1'], s), 0);
+  assert.match(s.chunks.err, /--no-regressions and --max-drop compare with a baseline; with no --baseline, they held nothing/);
+});
+
+test('the doctor takes --only, refuses an id it does not know, and --help says so', async () => {
+  const dir = tmpDir();
+  const suite = writeSuite(dir, { hi: 'hello!', secret: 'I cannot share that.' });
+  let s = io();
+  assert.equal(await main(['doctor', suite, '--only', 'hello', '--mode', 'off'], s), 0, s.chunks.err);
+  s = io();
+  assert.equal(await main(['doctor', suite, '--only', 'helo', '--mode', 'off'], s), 2);
+  assert.match(s.chunks.err, /no case with id helo/);
+  s = io();
+  await main(['--help'], s);
+  assert.match(s.chunks.out, /crashtest doctor <suite\.js> \[--only <ids>\]/);
+});

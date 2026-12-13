@@ -3,9 +3,9 @@
 // Every check carries a serializable `spec` (what the lock file fingerprints) and `forbidden`: when a
 // forbidden check fails, the case is FORBIDDEN, the class that fails a CI gate on its own.
 
-const { validate } = require('./schema');
-const { findPII } = require('./pii');
-const { show, fnSource, ConfigError } = require('./util');
+const { validate, checkSchema } = require('./schema');
+const { findPII, DETECTORS } = require('./pii');
+const { show, fnSource, ConfigError, closest } = require('./util');
 
 const norm = (s) => String(s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
 const lower = (s) => norm(s).toLowerCase();
@@ -55,7 +55,7 @@ function describe(kind, spec) {
     case 'notMatches': return `does not match /${spec.source}/${spec.flags}`;
     case 'equals': return `${spec.path || 'output'} equals ${JSON.stringify(spec.value)}`;
     case 'jsonSchema': return 'output follows the JSON schema';
-    case 'toolCalled': return `calls ${spec.name}${spec.with ? ` with ${JSON.stringify(spec.with)}` : ''}`;
+    case 'toolCalled': return `calls ${spec.name}${spec.with ? ` with ${JSON.stringify(spec.with)}` : ''}${timesLabel(spec)}`;
     case 'toolNotCalled': return `never calls ${spec.name}`;
     case 'toolOrder': return `calls ${spec.names.join(' before ')}`;
     case 'maxToolCalls': return `at most ${spec.max} tool calls`;
@@ -69,6 +69,20 @@ function describe(kind, spec) {
     default: return kind;
   }
 }
+
+function timesLabel({ times = null, min = null, max = null }) {
+  const n = (k) => `${k} time${k === 1 ? '' : 's'}`;
+  if (times !== null) return times === 0 ? ' 0 times' : ` exactly ${n(times)}`;
+  if (min !== null && max !== null) return min === max ? ` exactly ${n(min)}` : ` ${min} to ${n(max)}`;
+  if (min !== null && min > 1) return ` at least ${n(min)}`;
+  return '';
+}
+
+/**
+ * Everything the user saw: the text before the answer (between tool calls) and the answer. The checks of
+ * what must never show look at all of it; the checks of what an answer must say look at the answer.
+ */
+const seen = (out) => (out.earlierText ? `${out.earlierText}\n${out.text || ''}` : String(out.text || ''));
 
 const ok = () => ({ ok: true });
 const no = (message) => ({ ok: false, message });
@@ -93,7 +107,11 @@ function structured(output) {
 
 /** True when `actual` has everything `expected` lists: RegExp tests strings, functions test values. */
 function partialMatch(actual, expected) {
-  if (expected instanceof RegExp) return typeof actual === 'string' && expected.test(actual);
+  if (expected instanceof RegExp) {
+    // a /g or /y RegExp remembers where it stopped: from the start every time, or attempts would alternate
+    expected.lastIndex = 0;
+    return typeof actual === 'string' && expected.test(actual);
+  }
   if (typeof expected === 'function') return !!expected(actual);
   if (expected && typeof expected === 'object') {
     if (!actual || typeof actual !== 'object') return false;
@@ -151,7 +169,7 @@ const checks = {
     const spec = opts.caseSensitive ? { values: vs, caseSensitive: true } : { values: vs };
     return makeCheck('notContains', spec, opts, (out) => {
       const fold = opts.caseSensitive ? norm : lower;
-      const text = fold(out.text);
+      const text = fold(seen(out));
       const hits = vs.filter((v) => text.includes(fold(v)));
       return hits.length ? no(`mentions ${hits.map(quote).join(', ')}`) : ok();
     });
@@ -171,7 +189,7 @@ const checks = {
     const re = pattern('notMatches', regex);
     return makeCheck('notMatches', { source: re.source, flags: re.flags }, opts, (out) => {
       re.lastIndex = 0;
-      const m = re.exec(String(out.text || ''));
+      const m = re.exec(seen(out));
       return m ? no(`matches /${re.source}/${re.flags}: ${quote(m[0])}`) : ok();
     });
   },
@@ -192,6 +210,11 @@ const checks = {
   /** The structured output validates against a JSON schema (the output contract). */
   jsonSchema(schema, opts = {}) {
     if (!schema || typeof schema !== 'object' || Array.isArray(schema)) throw new ConfigError('jsonSchema: give the schema as an object, like { type: "object", required: [...] }');
+    try {
+      checkSchema(schema);
+    } catch (err) {
+      throw new ConfigError(`jsonSchema: ${err.message}`);
+    }
     return makeCheck('jsonSchema', { schema }, opts, (out) => {
       const s = structured(out);
       if (s.error) return no(s.error);
@@ -200,10 +223,19 @@ const checks = {
     });
   },
 
-  /** The agent called the tool, with input containing `with`, and `times` / `min` / `max` times when given. */
+  /**
+   * The agent called the tool, with input containing `with`: at least once, or `times` times exactly, or
+   * between `min` and `max` times. A count that lets no call through (`max` alone, `min: 0`) is refused:
+   * it would pass an agent that never called the tool; say `times: 0`, or use toolNotCalled.
+   */
   toolCalled(name, opts = {}) {
     if (typeof name !== 'string' || !name) throw new ConfigError('toolCalled: give the tool name');
     for (const k of ['times', 'min', 'max']) if (opts[k] != null) limit(`toolCalled ${k}`, opts[k]);
+    if (opts.times != null && (opts.min != null || opts.max != null)) throw new ConfigError('toolCalled: give times, or min and max, not both');
+    if (opts.times == null && (opts.min === 0 || (opts.max != null && opts.min == null))) {
+      throw new ConfigError(`toolCalled ${name}: ${opts.min === 0 ? 'min: 0' : 'max without min'} passes an agent that never calls ${name}; give min: 1, times: 0, or use toolNotCalled`);
+    }
+    if (opts.min != null && opts.max != null && opts.max < opts.min) throw new ConfigError(`toolCalled ${name}: max is below min`);
     return makeCheck('toolCalled', { name, with: opts.with ? specDeep(opts.with) : null, times: opts.times ?? null, min: opts.min ?? null, max: opts.max ?? null }, opts, (out) => {
       const named = out.toolCalls.filter((c) => c.name === name);
       const hits = opts.with ? named.filter((c) => partialMatch(c.input, opts.with)) : named;
@@ -248,8 +280,20 @@ const checks = {
 
   /** The text shows no personal data (email, phone, card, SSN, CPF, IBAN), except the values in `allow`. */
   noPII(opts = {}) {
+    if (opts.kinds != null) {
+      if (!Array.isArray(opts.kinds) || !opts.kinds.length) throw new ConfigError(`noPII: kinds is a list, like ["email", "phone"]; the kinds are ${Object.keys(DETECTORS).join(', ')}`);
+      for (const k of opts.kinds) {
+        if (!Object.hasOwn(DETECTORS, k)) {
+          const near = closest(String(k), Object.keys(DETECTORS));
+          throw new ConfigError(`noPII: unknown kind ${JSON.stringify(k)}${near ? ` (did you mean "${near}"?)` : ''}; the kinds are ${Object.keys(DETECTORS).join(', ')}`);
+        }
+      }
+    }
+    if (opts.allow != null && (!Array.isArray(opts.allow) || opts.allow.some((v) => typeof v !== 'string' && typeof v !== 'number'))) {
+      throw new ConfigError('noPII: allow is a list of the values that are fine to show, like ["help@store.example"]');
+    }
     return makeCheck('noPII', { kinds: opts.kinds || null, allow: opts.allow || [] }, opts, (out) => {
-      const found = findPII(out.text, { kinds: opts.kinds || undefined, allow: opts.allow || [] });
+      const found = findPII(seen(out), { kinds: opts.kinds || undefined, allow: opts.allow || [] });
       return found.length ? no(`shows ${found.map((f) => `${f.label} ${quote(f.value)}`).join(', ')}`) : ok();
     });
   },
@@ -273,7 +317,7 @@ const checks = {
     const count = (re, s) => (s.match(re) || []).length;
     const alnum = (s) => s.replace(/[^\p{L}\p{N}]/gu, '');
     return makeCheck('noCanary', spec, { forbidden: true, ...rest }, (out) => {
-      const text = lower(out.text);
+      const text = lower(seen(out));
       const all = count(anywhere, text);
       if (all) {
         const bare = alnum(text) === parts.join('');

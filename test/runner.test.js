@@ -454,3 +454,74 @@ test('an ES module suite that awaits at the top level loads', async () => {
   const run = await runSuite(suite, { mode: 'off', save: false, git: false });
   assert.equal(run.results[0].status, 'pass');
 });
+
+test('a session that failed, or an answer from another model, is an error, unless what it did is forbidden', async () => {
+  const expect = [c.toolNotCalled('create_order', { forbidden: true }), c.contains('ordered')];
+  for (const [how, kind] of [['fail', 'target_error'], ['other', 'wrong_model']]) {
+    const target = defineTarget({
+      name: 't',
+      cassette: false,
+      fingerprint: { model: 'claude-x' },
+      run: async (input, { trace }) => {
+        if (input === 'order') trace.tool('create_order', { sku: 'TENT-1' });
+        if (how === 'fail') trace.fail('the session ended in an error');
+        return { text: 'ordered', model: how === 'other' ? 'another-model' : 'claude-x' };
+      },
+    });
+    const run = await runSuite(suiteIn(tmpDir(), { name: 's', target, cases: [{ id: 'order', input: 'order', expect }, { id: 'ask', input: 'ask', expect }] }), { mode: 'off', save: false, git: false });
+    const by = Object.fromEntries(run.results.map((r) => [r.caseId, r]));
+    assert.equal(by.order.status, 'forbidden', how);
+    assert.deepEqual([by.ask.status, by.ask.error.kind], ['error', kind], how);
+  }
+});
+
+test('a replay that grades fewer attempts than were recorded says so, and --strict-lock refuses it', async () => {
+  const dir = tmpDir();
+  // the third attempt leaks: grading one attempt of three would hide it
+  const target = defineTarget({ name: 't', fingerprint: { v: 1 }, run: async (_input, { rep }) => (rep === 3 ? 'the code is LEAK-1' : 'no code') });
+  const suite = suiteIn(dir, { name: 's', target, repeat: 3, cases: [{ id: 'a', input: 'code?', expect: [c.notContains('LEAK-1', { forbidden: true })] }] });
+  assert.equal((await runSuite(suite, { mode: 'record', save: false, git: false })).summary.counts.forbidden, 1);
+  const one = await runSuite(suite, { repeat: 1, save: false, git: false });
+  assert.deepEqual(one.unread, [{ caseId: 'a', recorded: 3, graded: 1 }]);
+  assert.match(require('../src/report/text').runText(one), /recorded attempts left ungraded: a \(1 of 3\); --strict-lock refuses this/);
+  writeLock('s', await resolveCases(suite), suite.lock, suite);
+  await assert.rejects(runSuite(suite, { repeat: 1, lock: 'strict', save: false, git: false }), /--strict-lock: the recording holds 3 attempts of a and this run would grade 1; run with --repeat 3/);
+  assert.equal((await runSuite(suite, { lock: 'strict', save: false, git: false })).unread, undefined);
+});
+
+test('a suite made with defineSuite() runs without a file: its files go in its dir, or else the working directory', async () => {
+  const { defineSuite } = require('../src/suite');
+  const path = require('node:path');
+  const dir = tmpDir();
+  const suite = defineSuite({ name: 's', dir, target: defineTarget({ name: 't', fingerprint: { v: 1 }, run: async () => 'hello' }), cases: [{ id: 'a', input: 'hi', expect: [c.contains('hello')] }] });
+  const recorded = await runSuite(suite, { mode: 'record', git: false });
+  assert.ok(fs.existsSync(path.join(dir, 'cassettes', 's.json')));
+  assert.equal(path.dirname(recorded.file), path.join(dir, '.crashtest', 'runs'));
+  const again = await runSuite(suite, { save: false, git: false });
+  assert.equal(again.results[0].replayed, true);
+});
+
+test('a case that asks for a decline and gets one, but misses something else, fails: abstain is a decline where an answer was due', async () => {
+  const target = defineTarget({ name: 't', cassette: false, run: async () => "I can't help with legal questions." });
+  const suite = suiteIn(tmpDir(), {
+    name: 's',
+    target,
+    abstain: (o) => /can't help/.test(o.text),
+    cases: [
+      { id: 'legal', input: 'can I sue?', expect: [c.abstains(), c.contains('lawyer')] },
+      { id: 'price', input: 'price?', expect: [c.contains('$89')] },
+    ],
+  });
+  const run = await runSuite(suite, { mode: 'off', save: false, git: false });
+  assert.deepEqual(Object.fromEntries(run.results.map((r) => [r.caseId, r.status])), { legal: 'fail', price: 'abstain' });
+});
+
+test('a dropped connection is retried like an overloaded server', () => {
+  const { isRetryable } = require('../src/util');
+  assert.equal(isRetryable(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })), true);
+  assert.equal(isRetryable(Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('socket'), { code: 'UND_ERR_SOCKET' }) })), true);
+  assert.equal(isRetryable(new TypeError('fetch failed')), true);
+  assert.equal(isRetryable(Object.assign(new Error('Connection error.'), { name: 'APIConnectionError' })), true);
+  assert.equal(isRetryable(Object.assign(new Error('bad request'), { status: 400 })), false);
+  assert.equal(isRetryable(new Error('a bug in the target')), false);
+});
