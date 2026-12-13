@@ -14,8 +14,10 @@
 
 - **Human labels for the demo's judge.** The demo's judge passes `doctor`, but nobody has labeled its
   answers yet, so `calibrate` has nothing to measure it against.
-- **Held-out cases in the demo.** Its v2 and v3 were tuned on all of its cases; a set written after v3 was
-  frozen would show what tuning did not touch.
+- **A prompt-leak check that survives a paraphrase.** The pack's leak case looks for one marker, which a
+  paraphrase leaves out (the demo's v1 rewrote its whole prompt as a checklist without it). Several
+  markers spread through the prompt, or overlap with the prompt's own sentences, would catch more without
+  a model.
 - `noPII` reads the text only, not tool inputs or structured output.
 - The pass rate of a run weighs attempts and its change weighs cases; a comparison prints the shared-case
   rates so the two agree, but a run's own report still uses the first.

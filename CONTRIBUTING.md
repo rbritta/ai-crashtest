@@ -4,7 +4,7 @@ Thanks for helping. Bug reports, fixes, new checks and new packs are all welcome
 
 ## Set up
 
-You need Node 22 or newer. There is nothing to install: the package has no dependencies, runtime or dev. The one tool not kept in the repository is TypeScript, which `npm run test:types` fetches with npx to compile the README's examples against `index.d.ts`.
+You need Node 22 or newer. There is nothing to install: the package has no dependencies, runtime or dev. The two tools not kept in the repository are fetched with npx at a pinned version: TypeScript, which `npm run test:types` uses to compile the README's examples against `index.d.ts`, and ESLint, which `npm run lint` runs with the rules in `eslint.config.mjs`.
 
 ```sh
 git clone https://github.com/rbritta/ai-crashtest.git
@@ -18,6 +18,7 @@ npm test
 npm test                # everything, offline, in a few seconds
 npm run test:coverage   # the same, with a coverage summary of src/
 npm run test:types      # index.d.ts against the README's examples (fetches TypeScript)
+npm run lint            # ESLint's recommended rules (fetches ESLint)
 npm run check:public    # the publication guard, as CI runs it
 ```
 
@@ -47,7 +48,7 @@ One logical change per commit, with a message that says in plain English what ch
 A pull request needs:
 
 - tests for the new behavior, and, for a bug fix, a test that fails without the fix;
-- `npm test`, `npm run test:types` and `npm run check:public` passing;
+- `npm test`, `npm run test:types`, `npm run lint` and `npm run check:public` passing;
 - a line in `CHANGELOG.md` under `Unreleased`;
 - the README, `AGENTS.md`, `docs/` and `index.d.ts` updated when the API, the CLI, the file formats or the behavior change;
 - no dependency.

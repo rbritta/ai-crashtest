@@ -41,3 +41,12 @@ jobs:
         with:
           node-version: 24
       - run: npm run test:types
+  lint:
+    name: lint (ESLint's recommended rules)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm run lint

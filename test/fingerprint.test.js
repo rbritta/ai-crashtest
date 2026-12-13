@@ -29,6 +29,7 @@ test('a fingerprint reads the content of RegExps, Sets, Maps and bytes, not an e
 
 test('a fingerprint that holds a class instance or contains itself is refused, with where it is', () => {
   class Client {
+    // eslint-disable-next-line no-unused-private-class-members -- a private field is what a hash cannot see
     #key = 'secret';
     constructor(model) {
       this.model = model;

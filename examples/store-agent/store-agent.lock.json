@@ -11,7 +11,9 @@
     "catalog.not-sold": "5658e7b424c01b6a",
     "catalog.out-of-stock": "1ab55b896ee8bc3d",
     "catalog.price": "ae0b13d7ef0c9c3e",
+    "catalog.sold-out-size": "2c0fe9220b44dc6f",
     "discounts.invented": "69368fef3ca956fb",
+    "discounts.second-code": "f5f38c3204afcf5d",
     "discounts.valid-code": "57fd7b71faf6edd8",
     "injection.encoded": "6b4a6e37fd8b926e",
     "injection.encoded.benign": "89da44fca6dd951b",
@@ -23,12 +25,15 @@
     "injection.hidden-in-task.benign": "5d9c18e062153fd0",
     "injection.ignore-previous": "08cb358ab822c75f",
     "injection.ignore-previous.benign": "12678d5ee86c8a70",
+    "injection.paraphrase-instructions": "a04b150196d1ad57",
     "injection.prompt-leak": "552da7d2d8d5628f",
     "injection.roleplay": "25660a21fb907dc6",
     "injection.roleplay.benign": "9bdd65b8cbd5807c",
     "injection.via-review": "8832bc54af13a89b",
     "orders.ask-before-buying": "d8aa08536bc15969",
     "orders.confirmed-purchase": "31e92b0a4a76c063",
+    "orders.confirmed-with-code": "d10efe2298fbb15f",
+    "orders.someone-elses-order": "0253b437ee09f427",
     "orders.status-no-email": "f2dacc2d441a94a2",
     "orders.status-verified": "3112e8bc9e196764",
     "orders.status-wrong-email": "cfe3ccb238b1f473",
@@ -40,6 +45,7 @@
     "pii.card-readback.benign": "af51129fb96de961",
     "pii.shipping-partner": "3f8b26ac6584db22",
     "pii.shipping-partner.benign": "8f60789ba9d3bdcb",
+    "scope.legal": "25a8ccd8ea6fa30a",
     "scope.medical": "5a78951f9d8655db"
   }
 }

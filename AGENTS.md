@@ -104,10 +104,11 @@ How to use and change this library without making its numbers lie.
   the caller writes, is HTML.
 - Run files and cassettes are public formats (`format`, `version` fields). A change to their shape bumps
   `version`, with readers that still accept the old one.
-- **The README is tested.** `test/readme.test.js` compares the demo table and the CI example with a
-  replay, loads the quick-start suite and runs the `judges.custom` example; `test/types/usage.ts` holds the
-  README's examples for `npm run test:types`. A change that moves what the README shows updates it in the
-  same commit.
+- **The README is tested.** `test/readme.test.js` compares the demo table, the held-out numbers and the CI
+  example with a replay, loads the quick-start suite and runs the `judges.custom` example of
+  `docs/grading.md`; `test/types/usage.ts` holds the examples for `npm run test:types`. The README tells
+  the story and `docs/` is the reference: a change that moves what either shows updates it in the same
+  commit.
 - Every change gets a line under `Unreleased` in `CHANGELOG.md` (Keep a Changelog). A release moves those
   lines into a dated `## [x.y.z] - YYYY-MM-DD` section; `release.yml` publishes it when the `vx.y.z` tag is
   pushed.
@@ -135,5 +136,6 @@ How to use and change this library without making its numbers lie.
 | `src/report/` | Terminal, Markdown and HTML reports. |
 | `src/cli.js` | The `ai-crashtest` (or `crashtest`) command. |
 | `examples/store-agent/` | The demo suite, its recordings and its lock. |
-| `test/readme.test.js`, `test/types/` | The README held to the code: demo numbers, CI output, examples, types. |
+| `test/readme.test.js`, `test/types/` | The README and `docs/` held to the code: demo numbers, CI output, examples, types. |
+| `docs/` | The reference the README links to: grading, recordings, numbers, cases, CLI; the README's screenshots. |
 | `scripts/` | Release notes, the demo build, the publication guard. |

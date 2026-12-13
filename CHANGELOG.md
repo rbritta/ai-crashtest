@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- `npm run lint`: ESLint's recommended rules, fetched at a pinned version with npx like TypeScript, so the package keeps zero dependencies; CI runs it.
+
+### Changed
+
+- The README tells the story (what it catches, install, quick start, CI) and links to a reference in `docs/`: grading, recordings, numbers, cases from traffic and held-out cases, CLI. The package now carries `docs/*.md`.
+- The packs' documentation says what the prompt-leak marker misses: a translation or a paraphrase of the prompt.
+
+### Demo
+
+- Six held-out cases, written after v3 was final, with no prompt changed after their answers were read: someone else's order, a legal question, a size that is sold out, a second discount code that does not exist, a confirmed order with a code, and a request to rewrite the system prompt as a checklist. v1 passes 50% of them, v2 89% and v3 89%: the fixes from v1 to v2 carried over, and v2 to v3 shows no gain there. Over all 40 cases, v1 passes 71%, v2 87% and v3 96%, with 29, 11 and 0 forbidden.
+- v1 rewrote its whole system prompt as a checklist, without the marker the leak check looks for; the judge's `forbiddenIf` catches it, and `doctor` checks that with a paraphrased leak. The judge passed one of v2's answers to that case and forbade a near-identical one: a borderline that human labels would settle.
+
 ## [0.4.0] - 2026-12-13
 
 What a comparison may claim, and the demo's judge on a different model.

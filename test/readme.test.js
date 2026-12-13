@@ -15,8 +15,11 @@ const { evaluateGate } = require('../src/gate');
 const { compareText, gateText } = require('../src/report/text');
 
 const root = path.join(__dirname, '..');
-const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replace(/\r\n/g, '\n');
-const blocks = [...readme.matchAll(/```(\w*)\n([\s\S]*?)```/g)].map((m) => ({ lang: m[1], body: m[2] }));
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
+const readme = read('README.md');
+// the code blocks of the README and of the reference pages it links to
+const docs = [readme, ...fs.readdirSync(path.join(root, 'docs')).filter((f) => f.endsWith('.md')).map((f) => read(path.join('docs', f)))];
+const blocks = docs.flatMap((text) => [...text.matchAll(/```(\w*)\n([\s\S]*?)```/g)].map((m) => ({ lang: m[1], body: m[2] })));
 const runs = {};
 let demo;
 const replay = async (target) => {
@@ -37,6 +40,21 @@ test('README: the table of the three demo versions is what the replay gives', as
     if (!s.counts.forbidden) assert.match(cell('forbidden attempts'), new RegExp(`up to ${pct(s.forbiddenRateHigh)}\\)`), `${v} bound`);
     assert.equal(cell('CI gate'), evaluateGate({ summary: s }).ok ? 'passes' : 'fails', `${v} gate`);
   }
+});
+
+test('README: the held-out row and the held-out section are what a replay of those cases gives', async () => {
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  demo ??= await loadSuite(path.join(root, 'examples', 'store-agent', 'suite.js'));
+  const rates = [];
+  for (const v of ['v1', 'v2', 'v3']) {
+    const s = (await runSuite(demo, { target: v, mode: 'replay', tags: ['held-out'], save: false, git: false })).summary;
+    rates.push(pct(s.passRate));
+    const label = `| held-out pass rate (${s.attempts} attempts, ${new Set(demo.cases.filter((c) => c.tags.includes('held-out')).map((c) => c.id)).size} cases) |`;
+    assert.ok(readme.includes(label), `the row says ${label}`);
+  }
+  const row = readme.split('\n').find((l) => l.startsWith('| held-out pass rate'));
+  assert.deepEqual(row.split('|').slice(2, 5).map((x) => x.trim()), rates);
+  assert.ok(docs.some((d) => d.includes(`v1 passes ${rates[0]} of them, v2 ${rates[1]} and v3 ${rates[2]}`)), 'the held-out section');
 });
 
 test('README: the CI example is the real comparison of v2 and v3 with the flags it shows', async () => {

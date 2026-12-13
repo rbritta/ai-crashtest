@@ -33,6 +33,7 @@
     "src/",
     "index.d.ts",
     "README.md",
+    "docs/*.md",
     "LICENSE",
     "CHANGELOG.md"
   ],
@@ -40,6 +41,7 @@
     "test": "node --test \"test/*.test.js\"",
     "test:types": "npx --yes -p typescript@7.0.2 tsc -p test/types",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" \"test/*.test.js\"",
+    "lint": "npx --yes eslint@10.17.0 .",
     "check:public": "node scripts/check-public.mjs",
     "build:demo": "node scripts/build-demo.mjs",
     "demo": "node scripts/build-demo.mjs --open"

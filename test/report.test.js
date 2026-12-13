@@ -29,8 +29,8 @@ test('text and markdown reports list the problems and escape table cells', async
   const text = runText(a, { gate: evaluateGate({ summary: a.summary }) });
   assert.match(text, /FAIL/);
   assert.match(text, /pipe/);
-  assert.doesNotMatch(text, /\u001b\[/, 'no color unless asked');
-  assert.match(runText(a, { color: true }), /\u001b\[/);
+  assert.ok(!text.includes('\u001b['), 'no color unless asked');
+  assert.ok(runText(a, { color: true }).includes('\u001b['));
   const md = runMarkdown(a);
   assert.match(md, /\| ❌ fail \| `pipe` \|/);
   const cmp = compareRuns(a, b);
@@ -64,7 +64,7 @@ test('markdown: agent text cannot add HTML, links, images, mentions or rows to a
   // every character that could start markup is escaped with a backslash
   assert.doesNotMatch(row, /(^|[^\\])<(img|\/table|\/sub)|(^|[^\\])\]\(https|[^\\]\| x/, row);
   assert.match(row, /\\<img/);
-  assert.match(row, /@​maintainer/);
+  assert.match(row, /@\u200bmaintainer/);
   assert.match(row, /`a_b`/, 'a case id stays readable in its code span');
 });
 
