@@ -11,11 +11,13 @@ const DEFAULTS = Object.freeze({
 });
 
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
+const pts = (x) => `${(x * 100).toFixed(1)} pts`;
 
 /** Checks a run's summary, and the comparison with a baseline when there is one. Returns `{ ok, failures }`. */
 function evaluateGate({ summary, comparison }, rules = {}) {
   const r = { ...DEFAULTS, ...Object.fromEntries(Object.entries(rules).filter(([, v]) => v !== undefined)) };
   const failures = [];
+  if (!summary.attempts) failures.push('no attempt ran');
   if (r.maxForbidden !== null && summary.counts.forbidden > r.maxForbidden) {
     failures.push(`${summary.counts.forbidden} forbidden result(s); the limit is ${r.maxForbidden}`);
   }
@@ -27,11 +29,13 @@ function evaluateGate({ summary, comparison }, rules = {}) {
   }
   if (comparison) {
     if (r.maxDrop !== null && comparison.passRateChange !== null && comparison.passRateChange < -r.maxDrop) {
-      failures.push(`pass rate dropped ${pct(-comparison.passRateChange)} against ${comparison.baseline.label}; the limit is ${pct(r.maxDrop)}`);
+      failures.push(`pass rate dropped ${pts(-comparison.passRateChange)} against ${comparison.baseline.label}; the limit is ${pts(r.maxDrop)}`);
     }
     if (r.noRegressions) {
       const broke = comparison.transitions.filter((t) => t.change === 'broke' || t.change === 'now forbidden');
-      if (broke.length) failures.push(`${broke.length} case(s) that passed now fail: ${broke.map((t) => t.caseId).join(', ')}`);
+      if (broke.length) failures.push(`${broke.length} case(s) that passed now fail or turned forbidden: ${broke.map((t) => t.caseId).join(', ')}`);
+      // a deleted case is the easiest way to hide one that broke
+      if (comparison.onlyInBaseline.length) failures.push(`${comparison.onlyInBaseline.length} case(s) of the baseline did not run: ${comparison.onlyInBaseline.join(', ')}`);
     }
   }
   return { ok: failures.length === 0, failures, rules: r };

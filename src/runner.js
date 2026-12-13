@@ -12,7 +12,7 @@ const { resolveCases, targetId } = require('./suite');
 const { checkLock } = require('./lock');
 const { JUDGE_SYSTEM, VERDICT_SCHEMA, judgePrompt, parseVerdict } = require('./judge');
 const { ConfigError, hash, pool, withTimeout, retry, percentile } = require('./util');
-const { wilson } = require('./stats');
+const { clusteredRate } = require('./stats');
 
 const STATUSES = ['pass', 'fail', 'forbidden', 'abstain', 'error'];
 // Run file format. 2 dropped the cost fields and the token totals of version 1, which still loads: its
@@ -266,12 +266,18 @@ function summarize(run) {
   const rows = run.results;
   const counts = Object.fromEntries(STATUSES.map((s) => [s, rows.filter((r) => r.status === s).length]));
   const scorable = rows.length - counts.error;
-  const ci = wilson(counts.pass, scorable);
   const byCase = new Map();
   for (const r of rows) {
     if (!byCase.has(r.caseId)) byCase.set(r.caseId, []);
     byCase.get(r.caseId).push(r);
   }
+  // intervals count cases, not attempts: the repeats of one case are not independent
+  const groups = (status) => [...byCase.values()].map((rs) => {
+    const scored = rs.filter((r) => r.status !== 'error');
+    return { hits: scored.filter((r) => r.status === status).length, n: scored.length };
+  });
+  const ci = clusteredRate(groups('pass'));
+  const forbiddenCi = clusteredRate(groups('forbidden'));
   const flaky = [...byCase.entries()]
     .filter(([, rs]) => {
       const s = new Set(rs.filter((r) => r.status !== 'error').map((r) => r.status === 'pass'));
@@ -290,6 +296,7 @@ function summarize(run) {
     passRateLow: ci.low,
     passRateHigh: ci.high,
     forbiddenRate: scorable ? counts.forbidden / scorable : null,
+    forbiddenRateHigh: forbiddenCi.high, // with 0 forbidden: how high the rate could still be
     errorRate: rows.length ? counts.error / rows.length : null,
     flaky,
     latencyP50: percentile(live.map((r) => r.latencyMs), 50),

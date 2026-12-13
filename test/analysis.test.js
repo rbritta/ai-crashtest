@@ -9,7 +9,7 @@ const { doctor } = require('../src/doctor');
 const { calibrate } = require('../src/calibrate');
 const { defineTarget } = require('../src/suite');
 const { checks: c } = require('../src/checks');
-const { wilson, pairedDiff, cohenKappa } = require('../src/stats');
+const { wilson, pairedDiff, cohenKappa, clusteredRate, tQuantile, fisherLess } = require('../src/stats');
 
 const answers = (map) => defineTarget({ name: 'fixed', fingerprint: map, run: async (input) => map[input] ?? 'no idea' });
 const cases = [
@@ -46,7 +46,7 @@ test('the gate fails on forbidden and errors by default, and on the rules you ad
   const cmp = compareRuns(base, cand);
   const strict = evaluateGate({ summary: cand.summary, comparison: cmp }, { noRegressions: true });
   assert.equal(strict.ok, false);
-  assert.match(strict.failures[0], /now fail: a/);
+  assert.match(strict.failures[0], /now fail or turned forbidden: a/);
   const reverse = compareRuns(cand, base);
   assert.equal(evaluateGate({ summary: base.summary, comparison: reverse }, { maxForbidden: null, maxDrop: 0.1 }).ok, false);
 });
@@ -119,4 +119,57 @@ test('stats: Wilson interval, paired difference and kappa', () => {
   assert.ok(d.low < d.mean && d.mean < d.high);
   assert.equal(cohenKappa([['a', 'a'], ['b', 'b']]), 1);
   assert.equal(cohenKappa([]), null);
+  assert.equal(cohenKappa([['pass', 'pass'], ['pass', 'pass']]), null, 'one label on both sides: kappa is undefined, not 1');
+});
+
+test('stats: Student t and Fisher exact, against published values', () => {
+  const near = (x, y, tol = 5e-4) => assert.ok(Math.abs(x - y) < tol, `${x} vs ${y}`);
+  near(tQuantile(0.975, 1), 12.7062);
+  near(tQuantile(0.975, 5), 2.5706);
+  near(tQuantile(0.975, 23), 2.0687);
+  near(tQuantile(0.8, 23), 0.8575);
+  near(tQuantile(0.025, 10), -2.2281);
+  near(fisherLess(3, 3, 0, 3), 0.05, 1e-9); // 1 / C(6, 3)
+  near(fisherLess(3, 3, 2, 3), 0.5, 1e-9);
+  near(fisherLess(10, 10, 6, 10), 0.0433, 1e-4);
+});
+
+test('stats: the pass-rate interval counts cases, not repeats', () => {
+  // 24 cases, 3 attempts each: when a case's attempts agree, the 72 attempts carry about 24 cases' worth
+  const agreeing = Array.from({ length: 24 }, (_, i) => ({ hits: i < 16 ? 3 : 0, n: 3 }));
+  const naive = wilson(48, 72);
+  const clustered = clusteredRate(agreeing);
+  assert.ok(clustered.high - clustered.low > 1.5 * (naive.high - naive.low), 'much wider than treating repeats as independent');
+  assert.ok(Math.abs(clustered.effectiveN - 24) < 1e-9);
+  // attempts that vary inside every case are closer to independent: the interval narrows toward Wilson's
+  const varying = Array.from({ length: 24 }, (_, i) => ({ hits: i % 3 === 0 ? 1 : 2, n: 3 }));
+  assert.ok(clusteredRate(varying).effectiveN > 60);
+  // every attempt passed: no spread to measure, so each case counts once
+  assert.equal(clusteredRate(Array.from({ length: 24 }, () => ({ hits: 3, n: 3 }))).effectiveN, 24);
+  // one attempt per case: Wilson with t in place of z
+  const single = clusteredRate(Array.from({ length: 30 }, (_, i) => ({ hits: i < 20 ? 1 : 0, n: 1 })));
+  assert.equal(single.effectiveN, 30);
+  assert.ok(single.low < wilson(20, 30).low);
+});
+
+test('compare: one failed repeat in three is noise, not a break; a consistent or significant drop is', async () => {
+  const runOf = (label, perCase) => {
+    const results = [];
+    for (const [id, statuses] of Object.entries(perCase)) statuses.forEach((status, i) => results.push({ caseId: id, rep: i + 1, status }));
+    const run = { suite: 's', label, results, skipped: [] };
+    return { ...run, summary: require('../src/runner').summarize(run) };
+  };
+  const P = 'pass';
+  const F = 'fail';
+  const base = runOf('main', { once: [P, P, P], always: [P, P, P], many: Array(10).fill(P), gone: [P, P, P], flaky: [P, F, F] });
+  const cand = runOf('pr', { once: [P, P, F], always: [F, F, F], many: [P, P, P, P, P, F, F, F, F, F], flaky: [P, P, P] });
+  const cmp = compareRuns(base, cand);
+  const by = Object.fromEntries(cmp.transitions.map((t) => [t.caseId, t.change]));
+  assert.deepEqual(by, { once: 'pass -> flaky', always: 'broke', many: 'broke', flaky: 'flaky -> pass' });
+  assert.deepEqual(cmp.transitions.find((t) => t.caseId === 'many').passes, ['10/10', '5/10']);
+  assert.ok(cmp.detectableChange > 0);
+  const gate = evaluateGate({ summary: cand.summary, comparison: cmp }, { noRegressions: true });
+  assert.match(gate.failures.join('\n'), /2 case\(s\) that passed now fail or turned forbidden: always, many/);
+  assert.match(gate.failures.join('\n'), /1 case\(s\) of the baseline did not run: gone/);
+  assert.deepEqual(evaluateGate({ summary: { attempts: 0, counts: { forbidden: 0, error: 0 }, passRate: null } }).failures, ['no attempt ran']);
 });
