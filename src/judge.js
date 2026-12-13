@@ -160,8 +160,11 @@ function agentSdkJudge({ sdk, model, effort = 'low', cwd = os.tmpdir() } = {}) {
 }
 
 /**
- * A judge from your own function: `fn({ system, prompt, schema, signal })` returns `{ verdict, reason }`,
- * or `{ data }` or `{ text }` holding them, with `usage` and `model` when you have them.
+ * A judge from your own function: `fn({ system, prompt, schema, signal, rubric, forbiddenIf, input,
+ * output })` returns `{ verdict, reason }`, or `{ data }` or `{ text }` holding them, with `usage` and
+ * `model` when you have them. `system` and `prompt` are what the built-in judges send a model; `rubric`,
+ * `forbiddenIf`, `input` and `output` are the same material, unformatted, for a judge that is not a model
+ * or builds its own prompt. The recording is keyed by `prompt`.
  */
 function customJudge(fn, { name = 'custom', model = null, fingerprint } = {}) {
   // without a fingerprint, the function's source stands in, so editing the judge asks for new verdicts;

@@ -185,7 +185,8 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
         const gate = evaluateGate({ summary: run.summary, comparison }, gateRules(opts));
         const md = comparison ? `${compareMarkdown(comparison, { gate })}\n${runMarkdown(run)}` : runMarkdown(run, { gate });
         if (opts.md) write(opts.md, md);
-        if (opts.out) write(opts.out, `${JSON.stringify(run, null, 2)}\n`);
+        // a file to commit: without this machine's path to its run file
+        if (opts.out) write(opts.out, `${JSON.stringify({ ...run, file: undefined }, null, 2)}\n`);
         if (opts.html) write(opts.html, htmlReport(comparison ? { runs: [loadRun(opts.baseline), run], comparison } : { runs: [run] }));
         stepSummary(md, env);
         if (opts.json) out(JSON.stringify({ run, comparison, gate }, null, 2));

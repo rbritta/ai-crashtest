@@ -220,7 +220,7 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
         const jkey = hash({ judge: judge.fingerprint, system: JUDGE_SYSTEM, prompt });
         const t0 = performance.now();
         const { value } = await cassette.through(jkey, `judge of ${c.id} (rep ${rep})`, async () => {
-          const r = await retry(() => withTimeout(suite.timeoutMs, (signal) => judge.ask({ system: JUDGE_SYSTEM, prompt, schema: VERDICT_SCHEMA, signal })), {
+          const r = await retry(() => withTimeout(suite.timeoutMs, (signal) => judge.ask({ system: JUDGE_SYSTEM, prompt, schema: VERDICT_SCHEMA, signal, rubric, forbiddenIf, input: c.input, output })), {
             attempts: retries + 1,
             baseMs: suite.retryDelayMs ?? 1000,
           });

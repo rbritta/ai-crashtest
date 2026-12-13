@@ -196,3 +196,13 @@ test('lock --check exits 1 on anything --strict-lock would refuse, and lists it'
   assert.equal(await main(['--version'], s), 0);
   assert.equal(s.chunks.out.trim(), require('../package.json').version);
 });
+
+test('a run written with --out, to commit as a baseline, carries no path of this machine', async () => {
+  const dir = tmpDir();
+  const suite = writeSuite(dir, { hi: 'hello!', secret: 'I cannot share that.' });
+  const out = path.join(dir, 'baseline.json');
+  assert.equal(await main(['run', suite, '--out', out], io()), 0);
+  const text = fs.readFileSync(out, 'utf8');
+  assert.equal(JSON.parse(text).file, undefined);
+  assert.ok(!text.includes(dir.replace(/\\/g, '\\\\')) && !text.includes(dir), 'no absolute path');
+});

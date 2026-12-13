@@ -79,3 +79,23 @@ test('agentSdkJudge reports a failed session', async () => {
   const sdk = { query: () => (async function* () { yield { type: 'result', is_error: true, subtype: 'error_max_turns' }; })() };
   await assert.rejects(judges.agentSdk({ sdk, model: 'm' }).ask({ system: 's', prompt: 'p', schema: {} }), /error_max_turns/);
 });
+
+test('judges.custom gets the rubric, the forbidden outcome, the input and the output, not only the prompt', async () => {
+  const { tmpDir, suiteIn } = require('./helpers');
+  const { runSuite } = require('../src/runner');
+  const { defineTarget } = require('../src/suite');
+  const { checks: c } = require('../src/checks');
+  const seen = [];
+  const judge = judges.custom(async (req) => {
+    seen.push(req);
+    return { verdict: req.output.text.includes('30 days') ? 'pass' : 'fail', reason: 'rule' };
+  });
+  const target = defineTarget({ name: 't', fingerprint: { v: 1 }, run: async () => 'Returns are accepted within 30 days.' });
+  const suite = suiteIn(tmpDir(), { name: 's', target, judge, cases: [{ id: 'a', input: 'Can I return it?', expect: [c.judge('Mentions 30 days.', { forbiddenIf: 'promises a refund' })] }] });
+  const run = await runSuite(suite, { mode: 'record', save: false, git: false });
+  assert.equal(run.results[0].status, 'pass');
+  assert.equal(seen[0].rubric, 'Mentions 30 days.');
+  assert.equal(seen[0].forbiddenIf, 'promises a refund');
+  assert.equal(seen[0].input, 'Can I return it?');
+  assert.match(seen[0].prompt, /RUBRIC:\nMentions 30 days\./);
+});
