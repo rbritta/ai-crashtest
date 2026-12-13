@@ -10,9 +10,9 @@ How to use and change this library without making its numbers lie.
   checks work. The helpers read Claude responses; with another model, call `trace.tool` yourself and judge
   with `judges.custom`.
 - The `fingerprint` must hold everything that decides the agent's behavior besides the input: model,
-  prompt, tool definitions, the code that runs them, the data they read. Recordings are keyed by it; what it
-  leaves out can change while CI keeps replaying the old answers. A target without one cannot record or
-  replay.
+  prompt, tool definitions, the code that runs them (`fingerprintFiles(paths)` hashes source files), the
+  data they read. Recordings are keyed by it; what it leaves out can change while CI keeps replaying the old
+  answers. A target without one cannot record or replay, and one that holds a class instance is refused.
 - `crashtest run <suite.js>` replays recorded answers by default. A case with no recording is an **error**
   (`cassette_miss`), never a model call. Record with `--record` (or only what is missing with
   `--record-missing`); call without recording with `--live`.
@@ -22,6 +22,8 @@ How to use and change this library without making its numbers lie.
   `abstain` (the target declined where an answer was expected: kept apart from wrong answers), `error` (the attempt could not be
   graded: timeout, truncated, wrong model, no answer, judge failure). Errors are left out of the pass rate
   and reported apart; never turn one into a fail.
+- A case still being written says `confirmed: false` and may have no checks yet; runs skip it until it
+  has checks and is confirmed.
 - Lock reviewed expectations with `crashtest lock`. A run refuses a case whose input, checks or reference
   changed after it was locked, and a changed abstain rule; `--strict-lock` also refuses cases that were
   never locked, locked cases that are gone or no longer confirmed, and a lock without the abstain rule.
@@ -29,7 +31,8 @@ How to use and change this library without making its numbers lie.
   junk answers must not pass) and `crashtest calibrate` against labels a person wrote. Use a judge on a
   different model from the agent's.
 - Read a comparison with its noise line: with a few dozen cases only large changes are beyond noise, and a
-  case is `broke` only when its drop is more than chance; smaller moves read `pass -> flaky`.
+  case is `broke` only when its drop is more than chance; smaller moves read `pass -> flaky`. `fixed` needs
+  the same evidence, so a case that was forbidden once in three and now passes reads `forbidden -> pass`.
 
 ## Changing it
 
@@ -38,7 +41,13 @@ How to use and change this library without making its numbers lie.
 - Zero dependencies, runtime or dev. CommonJS, Node 22+. Keep it that way; types live in `index.d.ts`.
 - **A replay never falls through to a live call.** `Cassette.through` in replay mode throws
   `CassetteMiss`; keep every model or network call behind it, judge calls included. Mode `off` calls the
-  target directly but still takes judge verdicts only from the cassette.
+  target directly but still takes judge verdicts only from the cassette. Only a target or judge that says
+  `cassette: false` (it calls no model) is called directly, in every mode.
+- **A fingerprint reads content.** `hash` serializes with `sortKeys(value, true)`: Sets, Maps, RegExps and
+  bytes count by their content, and a function by `fnSource`, its source with `\r\n` made `\n`. Anything
+  new that hashes code goes through `fnSource`, or a CRLF checkout misses every recording. `defineTarget` and
+  the judge check refuse what a hash cannot read (`plainFingerprint`: class instances, cycles). A judge that
+  is recorded must have a fingerprint.
 - **One call per key.** Within a run, `Cassette.through` calls each key once, and its `check` refuses an
   answer before it is recorded (an unparsable verdict is never saved). `save` merges into the file on disk
   and writes atomically.
@@ -47,19 +56,29 @@ How to use and change this library without making its numbers lie.
   from sorted keys, so key order never decides whether a recording is found.
 - **An error is never a fail, and never hides a forbidden.** An attempt that could not be graded gets
   `status: 'error'` with an `error.kind`; summaries leave it out of the pass rate. Every check runs, and a
-  forbidden check wins over an error in another.
+  forbidden check wins over an error in another. A target whose session failed (`trace.fail`, an Agent SDK
+  result with `is_error`) is an error, never an answer to grade, and a check that lacks what it measures
+  (`maxOutputTokens` with no usage, in a run) errors instead of passing.
+- **Summaries are recomputed, never trusted.** `loadRun` rebuilds the summary from the rows, so an edited
+  run file cannot pass a gate; `saveRun` never writes over another run file.
 - **Intervals count cases.** Repeats of one case are not independent: rates use `clusteredRate`,
-  comparisons `pairedDiff` over cases, single-case transitions `fisherLess`. Do not report an interval over
-  attempts as if they were independent.
-- **A misconfiguration is a `ConfigError`.** Unknown case keys, a case without checks, unknown tags, judge
-  checks without a judge, out-of-range options: throw `ConfigError` (exit 2), never fall back silently.
+  comparisons `pairedDiff` over cases, single-case transitions `fisherLess`, in both directions: credit
+  needs the same evidence as blame. Do not report an interval over attempts as if they were independent. The
+  forbidden bound counts only guarded cases (a forbidden check, or a judge with `forbiddenIf`): cases that
+  cannot come out forbidden must not lower it. The detectable change is an estimate from one comparison:
+  capped at 100 points and left out under 10 cases.
+- **A misconfiguration is a `ConfigError`.** Unknown keys in a case, a suite or a target, a confirmed case
+  without checks, a check that would pass anything (an empty value, a pattern that matches the empty
+  string), unknown tags, judge checks without a judge, out-of-range options, a suite file that does not load
+  (with its file and line): throw `ConfigError` (exit 2), never fall back silently.
 - **No cost or token score.** Reports measure quality (pass, fail, forbidden, abstain, error) and latency.
   Cost and token counts change with the model, so neither is summed into a number that compares versions;
   each attempt's output keeps its usage as recorded, as raw data.
 - **Judge calls go through the cassette too**, keyed by the hash of their full request, so a replay calls
   no judge.
-- **A misspelled option is an error.** The CLI refuses options it does not know (exit 2), so a typo in a
-  gate flag cannot switch a rule off.
+- **A misspelled option is an error.** The CLI refuses options it does not know (exit 2, with the closest
+  one suggested), options that contradict each other, and a value on a switch, so a typo in a gate flag
+  cannot switch a rule off and no rule is resolved by a guess.
 - **Everything in a report is untrusted text.** The HTML report builds the page with text nodes only; the
   data goes in a `<script type="application/json">` with `<` and line separators escaped. Only `intro`, which
   the caller writes, is HTML.
@@ -91,6 +110,7 @@ How to use and change this library without making its numbers lie.
 | `src/compare.js`, `src/gate.js` | Run against run, with confidence intervals; the CI gate. |
 | `src/doctor.js`, `src/calibrate.js` | Checks of the grading itself. |
 | `src/packs.js`, `src/pii.js` | Ready-made guardrail cases; personal-data detectors with checksums. |
+| `src/util.js` | Canonical JSON and `hash` (content of Sets, Maps, RegExps; CRLF-safe sources), `fingerprintFiles`, `ConfigError`, the pool, timeouts and retries. |
 | `src/sample.js`, `src/stats.js` | Seeded stratified sampling; clustered Wilson and paired t intervals, Fisher's exact test, Cohen's kappa. |
 | `src/report/` | Terminal, Markdown and HTML reports. |
 | `src/cli.js` | The `ai-crashtest` (or `crashtest`) command. |
