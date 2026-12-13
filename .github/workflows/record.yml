@@ -1,0 +1,66 @@
+# Records the demo in CI and attests the cassette, so anyone can check that its answers were written by
+# this workflow and not edited by hand (gh attestation verify, see docs/recordings.md).
+#
+# Off by default. To turn it on, set the repository variable CRASHTEST_RECORD to "on" and the secret
+# ANTHROPIC_API_KEY, then start it from the Actions tab. A full recording costs about one US dollar.
+name: Record the demo
+on:
+  workflow_dispatch:
+    inputs:
+      fresh:
+        description: Start from an empty cassette, so every answer in the attested file comes from this run
+        type: boolean
+        default: true
+permissions:
+  contents: write
+  pull-requests: write
+  # a signed attestation of the cassette
+  id-token: write
+  attestations: write
+concurrency:
+  group: record
+jobs:
+  record:
+    if: vars.CRASHTEST_RECORD == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CASSETTE: examples/store-agent/cassettes/store-agent.json
+    steps:
+      - name: The key is set
+        run: test -n "$ANTHROPIC_API_KEY" || { echo "::error::set the ANTHROPIC_API_KEY secret"; exit 1; }
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: The Agent SDK the demo runs on, at the version it was recorded with
+        run: npm install --no-save @anthropic-ai/claude-agent-sdk@0.3.341 zod@4.3.6
+      - name: Start from an empty cassette
+        if: inputs.fresh
+        run: rm -f "$CASSETTE"
+      # v1 and v2 have forbidden answers, which is what the demo shows: only an error stops the job
+      - name: Record the three versions
+        run: |
+          for target in v1 v2 v3; do
+            node bin/crashtest.js run examples/store-agent/suite.js --target "$target" --record-missing --no-save --allow-forbidden
+          done
+      - name: Record the judge's verdicts the doctor needs, and check the graders
+        run: node bin/crashtest.js doctor examples/store-agent/suite.js --record-missing
+      - name: The recording replays, with no answer missing
+        run: |
+          for target in v1 v2 v3; do
+            node bin/crashtest.js run examples/store-agent/suite.js --target "$target" --no-save --allow-forbidden --strict-lock > /dev/null
+          done
+      - uses: actions/attest@v4
+        with:
+          subject-path: ${{ env.CASSETTE }}
+      - name: A pull request with the recording
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git switch -c "record-$GITHUB_RUN_ID"
+          git add "$CASSETTE"
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -m "Demo recording from run $GITHUB_RUN_ID"
+          git push origin HEAD
+          gh pr create --fill --body "Recorded by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Check it with: gh attestation verify $CASSETTE --repo $GITHUB_REPOSITORY"

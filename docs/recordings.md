@@ -26,3 +26,45 @@ Answers are keyed by a hash of the suite, the target's fingerprint, the input an
 ## What goes in the fingerprint
 
 The fingerprint is the only thing that ties a recording to a version of the agent, so it must hold everything that decides the agent's behavior besides the input: the model, the system prompt, the tool definitions, the code that runs the agent and its tools, the data they read, and settings such as effort or the token limit. Functions count by their source text, Sets, Maps and RegExps by their content, and `\r\n` counts as `\n`, so a Windows checkout replays a Linux recording. An object made by a class is refused: its private fields and getters are invisible to a hash. For code the agent imports, `fingerprintFiles(paths)` hashes the content of files and folders (skipping `node_modules` and dot-names), relative to the folder they share, so the same code gives the same hash on every machine; point it at the agent's source, not at a folder that holds the cassette. Whatever is left out can change without CI noticing: the old answers replay, and the run passes. A target that records or replays without a fingerprint is refused (a target for `--mode off` needs none). The demo's is `{ model, system, harness, agent: runAssistant, tools: TOOLS, store: createStore() }`, and a test checks that editing a tool's description, a price or a tool handler changes it.
+
+## Recording in CI, with an attestation
+
+A cassette is committed by whoever recorded it, and nothing in the file proves that its answers came from the model rather than from an editor. When that matters, record in a workflow and attest the cassette: GitHub signs which workflow run, at which commit, wrote that exact file, and anyone can check it. This repository has such a workflow for its demo, [`record.yml`](../.github/workflows/record.yml), off by default: it runs only once the repository variable `CRASHTEST_RECORD` is `on` and the secret `ANTHROPIC_API_KEY` is set, starts from an empty cassette, records the three versions and the judge's verdicts, checks the graders, attests the file and opens a pull request. The demo's current recording was made on a machine, so it has no attestation yet. For your own suite, the workflow comes down to this:
+
+```yaml
+# .github/workflows/record.yml
+name: Record
+on: workflow_dispatch          # started by hand only, never by a pull request
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write              # for the attestation
+  attestations: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Record what is missing (exit 1, a failed gate, still keeps the recording)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: npx ai-crashtest run crashtest/support.suite.js --record-missing --no-save || test $? -eq 1
+      - uses: actions/attest@v4
+        with:
+          subject-path: crashtest/cassettes/support.json
+      - name: A pull request with the recording
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git switch -c "record-$GITHUB_RUN_ID"
+          git add crashtest/cassettes
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -m "Recording from run $GITHUB_RUN_ID"
+          git push origin HEAD
+          gh pr create --fill
+```
+
+The API key is a repository secret, and the workflow runs only when someone with write access starts it, so a pull request from a fork never spends it. Opening the pull request needs "Allow GitHub Actions to create and approve pull requests" in the repository's settings. Once merged, `gh attestation verify crashtest/cassettes/support.json --repo <owner>/<repo>` checks the file: any later edit by hand, or a recording made elsewhere, no longer matches a signature, and each new recording run signs the new file. What it proves is where the file was written; whether the fingerprint holds everything that decides the agent's behavior is still up to the suite.
