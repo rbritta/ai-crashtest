@@ -1,6 +1,6 @@
 {
   "name": "ai-crashtest",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Evals and guardrail tests for AI agents: cases with what must and must never happen, a forbidden class that fails CI, recordings that CI replays without a model, and a judge you can calibrate.",
   "keywords": [
     "llm",

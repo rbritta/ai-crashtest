@@ -4,6 +4,53 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
+A review of the library from the outside (first impression, code review, someone adopting it, an evaluation specialist) found places where a run could pass when it should not, numbers more certain than they were, and a README that said more than the demo showed. This release closes them; several are breaking.
+
+### Breaking
+
+- A target that records or replays needs a `fingerprint`, and it must hold everything that decides the agent's behavior. Without one the run stops with a configuration error; before, the hash of `run`'s source stood in, so a change to a prompt or tool defined elsewhere replayed old answers. A target for `--mode off` needs none.
+- Lock files are format 2: they also lock the suite's `abstain` rule. A changed abstain rule stops any run; `--strict-lock` also stops on a locked case that is gone or no longer confirmed, and on a lock from 0.2 (run `crashtest lock` once). `checkLock` returns `withdrawn` and `grading`; `writeLock` returns the number of cases locked.
+- `retries` is the number of tries after the first (default 2: three tries, as before). It used to count every try, so `retries: 3` now means four.
+- `--no-regressions` counts a case as broken only when it passed every attempt and now fails every one, or passes clearly less often (one-sided Fisher exact test, p ≤ 0.05); a smaller move reads `pass -> flaky` and does not fail the gate. It also fails when cases of the baseline did not run. Transitions can read as their two states (`flaky -> pass`) and carry their pass counts.
+- Pass-rate intervals count cases, not attempts (a clustered Wilson interval with a t quantile), and comparisons use a paired t interval: both are wider, and v2 to v3 in the demo is now within noise.
+- `equals` is exact for strings; a RegExp or a function inside the expected value still matches a part. `check()` fails when the function returns nothing, so a forgotten `return` cannot pass.
+- Configuration mistakes are errors (exit 2) instead of silent defaults: an unknown key in a case (with the closest valid one suggested), a case without checks, an unknown tag in `--tags`, judge checks in a suite without a judge, a run with nothing to run, `--prune` with `--only` or `--tags`, `--max-drop` or `--min-pass-rate` outside 0..1, and `repeat`, `concurrency` or `retries` that are not whole numbers in range.
+- `--mode off` never calls the judge: verdicts come from the cassette only.
+- `doctor` is not ok, and exits 1, while judge checks have no recorded verdict to verify.
+- `judges.custom` without a `fingerprint` option uses the function's source as its fingerprint, so editing it asks for new verdicts.
+
+### Added
+
+- `violations` on a case: known answers that must never ship; `doctor` checks that each grades forbidden. `meta` on a case for anything else kept with it; `sample` moves a pool's extra fields there.
+- `summary.forbiddenRateHigh`: how high the forbidden rate could still be, shown as "0 of 72 attempts; 95% bound 15.1%". `comparison.detectableChange`: the smallest change the suite detects 80% of the time, printed under the comparison.
+- `calibrate` reports, per human label, how many the grader agreed with, with a 95% interval.
+- `doctor` warns when the judge runs on the model under test, and when a case uses `abstains()` in a suite with no `abstain` rule; its junk answers include the reference of the next case, not always the same one.
+- `judges.custom` also receives the material unformatted: `rubric`, `forbiddenIf`, `input`, `output` and the `signal`.
+- The command is also installed as `ai-crashtest`; the docs use `npx ai-crashtest`, since `npx crashtest` can run an unrelated npm package of that name.
+- `npm run test:types` compiles the README's examples against `index.d.ts`, in CI too, and tests hold the README's demo table and CI example to what a replay gives.
+- The HTML report shows how many attempts passed where a case's attempts differ ("fail · 1/3 passed"); the progress line marks forbidden with `X`.
+- [DESIGN.md](DESIGN.md): the decisions behind the tool, what it gives up, and how it compares with other eval tools.
+
+### Fixed
+
+- A retried attempt kept the trace of the failed one, so its tool calls were graded with the answer of the next.
+- The same cassette key could be called twice in one run, so a recording run graded one answer and saved another; an unparsable judge verdict was saved and failed every replay. Each key is now called once per run, and a verdict is checked before it is saved.
+- Saving a cassette overwrote what another target had recorded since the run started; it now merges into the file on disk and writes atomically.
+- A run in which nothing ran passed the gate.
+- In a JSONL case, `forbidden` was lost for checks whose options come first (`noPII`, `abstains`).
+- An error in one check (a judge timeout) hid a forbidden result from another.
+- The lock and the schema validator read inherited properties, so a case id such as `constructor` misbehaved.
+- `noCanary` missed the canary split by spaces or punctuation and in the structured output; `notContains` ignored `caseSensitive`.
+- `retries: 0` threw; a target that threw something other than an `Error` crashed the run.
+- An ESM suite with top-level await failed to load.
+- The Markdown summary escaped only table pipes, so agent text quoted in a reason could add links, images, HTML or mentions to the pull request page.
+- `--out` wrote this machine's absolute path into the run file.
+- `index.d.ts` had drifted from the code: `loadSuite` is async, run files are version 2, cases may mix files and cases, and the lock, doctor, calibrate, judge and cassette types were incomplete.
+- The demo: the README said its judge ran on Sonnet 5.5, but it runs on Haiku 5.5, like the agent; the order-status cases leaked order details as a plain fail, and now a deterministic check makes them forbidden (v1 has 20 forbidden attempts, not 17); the demo page and README say that v2 and v3 were tuned on the same cases.
+- `SECURITY.md` named a version that was no longer supported.
+
 ## [0.2.0] - 2026-12-13
 
 Reports measure quality and latency only, and say plainly what a replay is.
