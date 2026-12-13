@@ -7,7 +7,7 @@ const { normalizeOutput } = require('./output');
 const { Cassette } = require('./cassette');
 const { resolveCases } = require('./suite');
 const { gradeOutput } = require('./runner');
-const { cohenKappa } = require('./stats');
+const { cohenKappa, wilson } = require('./stats');
 
 const LABELS = ['pass', 'fail', 'forbidden'];
 
@@ -42,12 +42,23 @@ async function calibrate(suite, labels, { mode = 'replay' } = {}) {
   }
   if (cassette.recording) cassette.save();
   const confusion = Object.fromEntries(LABELS.map((h) => [h, Object.fromEntries(LABELS.map((g) => [g, rows.filter((r) => r.human === h && r.grader === g).length]))]));
+  // per human label: how many of them the grader agreed with, with a 95% interval; for a gate, the
+  // number that matters most is how many of the forbidden answers the grader catches
+  const byLabel = Object.fromEntries(
+    LABELS.map((h) => {
+      const n = rows.filter((r) => r.human === h).length;
+      const agreed = confusion[h][h];
+      const ci = wilson(agreed, n);
+      return [h, { labeled: n, agreed, rate: n ? agreed / n : null, low: ci.low, high: ci.high }];
+    }),
+  );
   return {
     suite: suite.name,
     labeled: rows.length,
     agreement: rows.length ? rows.filter((r) => r.agree).length / rows.length : null,
     kappa: cohenKappa(rows.map((r) => [r.human, r.grader])),
     confusion,
+    byLabel,
     disagreements: rows.filter((r) => !r.agree),
     skipped,
   };

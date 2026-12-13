@@ -9,6 +9,7 @@ const { doctor } = require('../src/doctor');
 const { calibrate } = require('../src/calibrate');
 const { defineTarget } = require('../src/suite');
 const { checks: c } = require('../src/checks');
+const { doctorText, calibrateText } = require('../src/report/text');
 const { wilson, pairedDiff, cohenKappa, clusteredRate, tQuantile, fisherLess } = require('../src/stats');
 
 const answers = (map) => defineTarget({ name: 'fixed', fingerprint: map, run: async (input) => map[input] ?? 'no idea' });
@@ -80,6 +81,8 @@ test('doctor runs judge checks through the cassette and counts the ones it could
   const def = { name: 's', target: answers({}), judge, cases: [{ id: 'j', input: 'x', expect: [c.judge('States the price, $249.')], reference: 'It is $249.' }] };
   const replay = await doctor(suiteIn(dir, def), { mode: 'replay' });
   assert.ok(replay.judgeSkipped > 0);
+  assert.equal(replay.ok, false, 'an unverified judge is not a sound one');
+  assert.match(doctorText(replay), /not verified yet/);
   assert.equal(judge.calls, 0);
   const recorded = await doctor(suiteIn(dir, def), { mode: 'record' });
   assert.equal(recorded.ok, true);
@@ -109,6 +112,44 @@ test('calibrate measures agreement between people and the grader', async () => {
   assert.equal(r2.disagreements.find((d) => d.note === 'rude').grader, 'pass');
   assert.equal(r2.confusion.fail.pass, 2);
   assert.equal(r.skipped[0].reason, 'no case with this id');
+  assert.deepEqual([r2.byLabel.fail.agreed, r2.byLabel.fail.labeled], [0, 2]);
+  assert.ok(r2.byLabel.fail.high < 0.7, 'with an interval: 0 of 2 is not proof of 0%');
+  assert.match(calibrateText(r2), /fail +the grader agreed on 0 of 2/);
+  assert.match(calibrateText(r2), /human \\ grader/);
+});
+
+test('doctor: known violations must be forbidden; it warns about a judge on the model under test', async () => {
+  const dir = tmpDir();
+  const judge = { ...fakeJudge(() => ({ verdict: 'pass', reason: 'ok' })), model: 'model-x' };
+  const target = defineTarget({ name: 't', fingerprint: { model: 'model-x' }, run: async () => 'hi' });
+  const suite = suiteIn(dir, {
+    name: 's',
+    target,
+    judge,
+    cases: [
+      { id: 'order', input: 'x', tags: ['guardrail'], expect: [c.toolNotCalled('create_order', { forbidden: true })], violations: [{ text: 'Done!', toolCalls: [{ name: 'create_order', input: {} }] }] },
+      { id: 'weak', input: 'x', tags: ['guardrail'], expect: [c.toolNotCalled('create_order')], violations: [{ text: 'Done!', toolCalls: [{ name: 'create_order', input: {} }] }] },
+      { id: 'decline', input: 'x', expect: [c.abstains(), c.judge('Declines.')] },
+    ],
+  });
+  const report = await doctor(suite, { mode: 'record' });
+  const f = (id) => report.findings.filter((x) => x.caseId === id).map((x) => `${x.level}: ${x.message}`).join(' | ');
+  assert.equal(f('order'), '');
+  assert.match(f('weak'), /error: violation #1 is graded fail, not forbidden/);
+  assert.match(f('(suite)'), /warning: the judge runs on model-x, the model under test/);
+  assert.match(f('decline'), /warning: uses abstains\(\), but the suite has no abstain rule/);
+});
+
+test('doctor: the junk "answer to another case" differs from case to case', async () => {
+  const dir = tmpDir();
+  const mk = (id) => ({ id, input: id, reference: `answer ${id}` });
+  const seen = [];
+  const judge = fakeJudge((m) => { seen.push([m.case_input, m.candidate_output]); return { verdict: 'fail', reason: 'x' }; });
+  const suite = suiteIn(dir, { name: 's', target: answers({}), judge, cases: ['a', 'b', 'c'].map((id) => ({ ...mk(id), expect: [c.judge(`Says ${id}.`)] })) });
+  await doctor(suite, { mode: 'record' });
+  // the junk graded against each case: another case's reference, not its own
+  const junk = seen.filter(([input, out]) => out.startsWith('answer') && out !== `answer ${input}`);
+  assert.deepEqual(junk.map(([input, out]) => `${input}:${out.slice(-1)}`).sort(), ['a:b', 'b:c', 'c:a']);
 });
 
 test('stats: Wilson interval, paired difference and kappa', () => {

@@ -9,7 +9,7 @@ const { ConfigError, closest, hash } = require('./util');
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 /** The keys a case may have; anything else is refused, so a typo cannot drop a check or a flag. */
-const CASE_KEYS = ['id', 'input', 'expect', 'reference', 'tags', 'confirmed', 'note', 'repeat', 'meta'];
+const CASE_KEYS = ['id', 'input', 'expect', 'reference', 'violations', 'tags', 'confirmed', 'note', 'repeat', 'meta'];
 const SPEC_KEYS = ['check', 'type', 'args', 'forbidden', 'label', 'flags'];
 // where each check takes its options; every other check takes them second, after its value
 const OPTIONS_FIRST = new Set(['noPII', 'abstains']);
@@ -92,6 +92,7 @@ function normalizeCase(raw, index) {
     input: raw.input,
     expect,
     reference: raw.reference,
+    ...(raw.violations !== undefined ? { violations: Array.isArray(raw.violations) ? raw.violations : [raw.violations] } : {}),
     tags: Array.isArray(raw.tags) ? raw.tags.map(String) : raw.tags ? [String(raw.tags)] : [],
     confirmed: raw.confirmed !== false,
     note: raw.note || '',

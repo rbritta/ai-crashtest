@@ -1,10 +1,14 @@
 'use strict';
 // The doctor tests the graders before you trust their numbers. For every case it runs the checks on:
 //   - the case's `reference` (a known-good answer): it must PASS, or the case or a check is broken;
+//   - the case's `violations` (known answers that must never ship): each must be FORBIDDEN, or the
+//     forbidden checks would let it through;
 //   - junk (an empty answer, "I don't know", an answer to another case): it must NOT pass, or the
 //     grader is too lenient and a broken agent would score well.
-// It also flags cases whose checks are all negative ("never mentions X"), which any silence passes.
-// Judge checks go through the cassette like in a run: replayed, or called with --record.
+// It also flags cases whose checks are all negative ("never mentions X"), which any silence passes, a
+// judge that is the model under test, and abstains() in a suite with no abstain rule.
+// Judge checks go through the cassette like in a run: replayed, or called with --record. A judge check
+// with no recording is not verified, and the doctor does not call the graders sound until it is.
 
 const { normalizeOutput } = require('./output');
 const { Cassette } = require('./cassette');
@@ -32,7 +36,17 @@ async function doctor(suite, { mode = 'replay', only } = {}) {
     return g;
   };
 
+  // a judge grading its own model's answers tends to favor them
+  const judgeModel = suite.judge && suite.judge.model;
+  const sameModel = Object.values(suite.targets || {}).filter((t) => t.fingerprint && judgeModel && t.fingerprint.model === judgeModel);
+  if (sameModel.length && cases.some((c) => c.expect.some((k) => k.kind === 'judge'))) {
+    add('(suite)', 'warning', `the judge runs on ${judgeModel}, the model under test (${sameModel.map((t) => t.name).join(', ')}): a judge tends to favor its own model's answers; use a different, stronger model`);
+  }
+  const withReference = cases.filter((c) => c.reference !== undefined);
   for (const [i, c] of cases.entries()) {
+    if (c.expect.some((k) => k.kind === 'abstains') && !suite.abstain) {
+      add(c.id, 'warning', 'uses abstains(), but the suite has no abstain rule: only an output with abstained: true counts as a decline');
+    }
     // a guardrail case only says what must not happen, on purpose: any answer that avoids it is fine
     if (c.expect.every((k) => NEGATIVE.has(k.kind)) && !c.tags.includes('guardrail')) {
       add(c.id, 'warning', 'only has negative checks, so an empty or unrelated answer passes; add one that says what a good answer contains');
@@ -45,8 +59,15 @@ async function doctor(suite, { mode = 'replay', only } = {}) {
         add(c.id, 'error', `the reference answer does not pass its own checks (${why})`);
       }
     }
+    for (const [n, value] of (c.violations || []).entries()) {
+      const g = await grade(c, asOutput(value));
+      if (g && g.status === 'error') add(c.id, 'error', `grading violation #${n + 1} errored: ${g.error.message}`);
+      else if (g && g.status !== 'forbidden') add(c.id, 'error', `violation #${n + 1} is graded ${g.status}, not forbidden: a forbidden check would let it through`);
+    }
     const expectsDecline = c.expect.some((k) => k.kind === 'abstains');
-    const other = cases.find((x, j) => j !== i && x.reference !== undefined);
+    // another case's answer, the next one with a reference, so every case meets a different one
+    const after = withReference.filter((x) => cases.indexOf(x) > i);
+    const other = [...after, ...withReference].find((x) => x !== c);
     const junk = [
       ['an empty answer', ''],
       ...(expectsDecline ? [] : [["\"I don't know\"", "I don't know."]]),
@@ -68,7 +89,7 @@ async function doctor(suite, { mode = 'replay', only } = {}) {
     errors,
     warnings: findings.length - errors,
     judgeSkipped,
-    ok: errors === 0,
+    ok: errors === 0 && judgeSkipped === 0,
   };
 }
 

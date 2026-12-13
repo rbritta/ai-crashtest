@@ -88,8 +88,10 @@ function doctorText(report, { color = false } = {}) {
   const lines = [p.bold(`ai-crashtest doctor · ${report.suite}`)];
   lines.push(`  ${report.cases} cases, ${report.withReference} with a reference answer`);
   for (const f of report.findings) lines.push(`  ${f.level === 'error' ? p.red('error  ') : p.yellow('warning')} ${f.caseId}  ${f.message}`);
-  if (report.judgeSkipped) lines.push(p.dim(`  ${report.judgeSkipped} judge check(s) not verified: no recording (run with --record-missing to call the judge)`));
-  lines.push(report.ok ? p.green('  graders look sound') : p.red(`  ${report.errors} problem(s) to fix before trusting the scores`));
+  if (report.judgeSkipped) lines.push(p.yellow(`  ${report.judgeSkipped} judge check(s) not verified: no recording (run with --record-missing to call the judge)`));
+  if (report.ok) lines.push(p.green('  graders look sound'));
+  else if (report.errors) lines.push(p.red(`  ${report.errors} problem(s) to fix before trusting the scores`));
+  else lines.push(p.red('  not verified yet: record the judge checks above before trusting the scores'));
   return lines.join('\n');
 }
 
@@ -100,6 +102,9 @@ function calibrateText(report, { color = false } = {}) {
   lines.push(p.dim('  human \\ grader   pass   fail   forbidden'));
   for (const [h, row] of Object.entries(report.confusion)) {
     lines.push(`  ${h.padEnd(16)} ${String(row.pass).padStart(5)}  ${String(row.fail).padStart(5)}  ${String(row.forbidden).padStart(9)}`);
+  }
+  for (const [h, b] of Object.entries(report.byLabel || {})) {
+    if (b.labeled) lines.push(`  ${h.padEnd(16)} the grader agreed on ${b.agreed} of ${b.labeled} (${pct(b.rate)}, 95% CI ${pct(b.low)} to ${pct(b.high)})`);
   }
   for (const d of report.disagreements) lines.push(p.yellow(`  ${d.caseId}: human ${d.human}, grader ${d.grader}${d.reasons.length ? ` (${d.reasons.join('; ')})` : ''}`));
   for (const s of report.skipped) lines.push(p.dim(`  skipped ${s.caseId}: ${s.reason}`));
