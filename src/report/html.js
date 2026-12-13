@@ -3,7 +3,7 @@
 // with every case's full trajectory
 // (input, answer, tool calls, checks, judge reasons) one click away. No external files, no network.
 
-const { pct, signedPct, ms, signedMs } = require('./common');
+const { pct, signedPct, ms, signedMs, forbiddenLine } = require('./common');
 
 const escapeHtml = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -64,7 +64,7 @@ function kpis(runs, comparison) {
   } else {
     const s = runs[0].summary;
     card('Pass rate', escapeHtml(pct(s.passRate, 0)), escapeHtml(typeof s.passRateLow === 'number' ? `95% CI ${pct(s.passRateLow, 0)} to ${pct(s.passRateHigh, 0)}` : ''), '');
-    card('Forbidden', String(s.counts.forbidden), 'results that must never happen', s.counts.forbidden ? 'bad' : 'good');
+    card('Forbidden', String(s.counts.forbidden), escapeHtml(s.scorable ? `must never happen · ${forbiddenLine(s)}` : 'results that must never happen'), s.counts.forbidden ? 'bad' : 'good');
     card('Errors', String(s.counts.error), ERRORS, s.counts.error ? 'bad' : '');
     card('Latency', escapeHtml(ms(s.latencyP50)), escapeHtml([`p95 ${ms(s.latencyP95)}`, asRecorded].filter(Boolean).join(' · ')), '');
   }

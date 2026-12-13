@@ -52,3 +52,32 @@ test('the HTML report is self-contained and its data cannot break out of the scr
   const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
   assert.doesNotThrow(() => new vm.Script(script));
 });
+
+test('markdown: agent text cannot add HTML, links, images, mentions or rows to a pull request comment', async () => {
+  const dir = tmpDir();
+  const evil = '</sub></table><img src="https://attacker.example/p.gif"> [re-run](https://attacker.example) @maintainer | x\ny';
+  const target = defineTarget({ name: 't', run: async () => { throw new Error(evil); } });
+  const run = await runSuite(suiteIn(dir, { name: 's', target, retries: 0, cases: [{ id: 'a_b', input: 'hi', expect: [c.contains('ok')] }] }), { mode: 'off', save: false, git: false });
+  const md = runMarkdown(run);
+  const row = md.split('\n').find((l) => l.includes('attacker'));
+  assert.ok(row, md);
+  // every character that could start markup is escaped with a backslash
+  assert.doesNotMatch(row, /(^|[^\\])<(img|\/table|\/sub)|(^|[^\\])\]\(https|[^\\]\| x/, row);
+  assert.match(row, /\\<img/);
+  assert.match(row, /@​maintainer/);
+  assert.match(row, /`a_b`/, 'a case id stays readable in its code span');
+});
+
+test('comparison reports: full labels, baseline and candidate for equal labels, passes per case, gone cases', async () => {
+  const { a, b } = await sampleRuns();
+  const long = compareText(compareRuns({ ...a, label: 'main-2026-12-13' }, { ...b, label: 'feature/shorter-prompt' }));
+  assert.match(long, /main-2026-12-13 +feature\/shorter-prompt/);
+  const same = compareRuns({ ...a, label: 'support' }, { ...b, label: 'support' });
+  assert.match(compareText(same), /baseline \(support\) -> candidate \(support\)/);
+  assert.match(compareMarkdown(same), /\| \| baseline \(support\) \| candidate \(support\) \| change \|/);
+  const fixed = { ...b, results: b.results.map((r) => (r.caseId === 'pipe' ? { ...r, status: 'pass' } : r)) };
+  assert.match(compareText(compareRuns(a, fixed)), /fixed +pipe {2}0\/1 -> 1\/1 passed/);
+  const fewer = { ...b, results: b.results.filter((r) => r.caseId !== 'pipe') };
+  assert.match(compareMarkdown(compareRuns(a, fewer)), /\*\*Not run, but in the baseline:\*\* `pipe`/);
+  assert.match(runText(a), /forbidden 0 of 2 attempts; 95% bound/);
+});

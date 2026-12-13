@@ -1,9 +1,18 @@
 'use strict';
 // Markdown reports, for a pull request comment or GitHub's job summary ($GITHUB_STEP_SUMMARY).
 
-const { pct, signedPct, ms, signedMs, interval, why, byStatus } = require('./common');
+const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, why, byStatus } = require('./common');
 
-const esc = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+// Agent text goes into a table cell of a pull request comment: no HTML, links, images, mentions or
+// code spans of its own, and no line breaks that end the row.
+const esc = (s) =>
+  String(s ?? '')
+    .replace(/\r?\n/g, ' ')
+    .replace(/[\\`*_[\]<>|!#~]/g, (ch) => `\\${ch}`)
+    .replace(/&/g, '&amp;')
+    .replace(/@/g, '@\u200b');
+// a case id is letters, digits and . _ : - (checked when the suite loads): safe in a code span as is
+const code = (id) => `\`${String(id).replace(/`/g, '')}\``;
 const ICON = { pass: '✅', fail: '❌', forbidden: '⛔', abstain: '➖', error: '⚠️' };
 
 function gateMd(gate) {
@@ -22,16 +31,17 @@ function runMarkdown(run, { gate, limit = 50 } = {}) {
     `| ${s.counts.pass} | ${s.counts.fail} | ${s.counts.forbidden} | ${s.counts.abstain} | ${s.counts.error} | ${pct(s.passRate)} (${interval(s) || 'n/a'}) | ${ms(s.latencyP50)} / ${ms(s.latencyP95)} |`,
   );
   out.push('');
+  if (s.scorable) out.push(`Forbidden: ${forbiddenLine(s)}.`, '');
   const bad = run.results.filter((r) => r.status !== 'pass').sort(byStatus);
   if (bad.length) {
     out.push('| | case | why |', '|---|---|---|');
-    for (const r of bad.slice(0, limit)) out.push(`| ${ICON[r.status]} ${r.status} | \`${esc(r.caseId)}\`${run.repeat > 1 ? ` #${r.rep}` : ''} | ${esc(why(r))} |`);
+    for (const r of bad.slice(0, limit)) out.push(`| ${ICON[r.status]} ${r.status} | ${code(r.caseId)}${run.repeat > 1 ? ` #${r.rep}` : ''} | ${esc(why(r))} |`);
     if (bad.length > limit) out.push(`| | | and ${bad.length - limit} more |`);
     out.push('');
   }
   const notes = [];
   if (s.replayed) notes.push(`${s.replayed} of ${s.attempts} answers replayed from the recording, latency as recorded`);
-  if (s.flaky.length) notes.push(`flaky: ${s.flaky.map((x) => `\`${x}\``).join(', ')}`);
+  if (s.flaky.length) notes.push(`flaky: ${s.flaky.map(code).join(', ')}`);
   if (run.skipped.length) notes.push(`${run.skipped.length} case(s) skipped (not confirmed)`);
   if (notes.length) out.push(`<sub>${notes.join(' · ')}</sub>`, '');
   return out.join('\n');
@@ -40,21 +50,27 @@ function runMarkdown(run, { gate, limit = 50 } = {}) {
 function compareMarkdown(cmp, { gate } = {}) {
   const a = cmp.baseline.summary;
   const b = cmp.candidate.summary;
-  const out = [`### ai-crashtest: ${esc(cmp.suite)} · ${esc(cmp.baseline.label)} → ${esc(cmp.candidate.label)}`, ''];
+  const [la, lb] = labels(cmp);
+  const out = [`### ai-crashtest: ${esc(cmp.suite)} · ${esc(la)} → ${esc(lb)}`, ''];
   out.push(...gateMd(gate));
   const noise = cmp.withinNoise === null ? '' : cmp.withinNoise ? ' (within noise)' : ' (beyond noise)';
-  out.push(`| | ${esc(cmp.baseline.label)} | ${esc(cmp.candidate.label)} | change |`, '|---|---:|---:|---|');
+  out.push(`| | ${esc(la)} | ${esc(lb)} | change |`, '|---|---:|---:|---|');
   out.push(`| pass rate | ${pct(a.passRate)} | ${pct(b.passRate)} | ${signedPct(cmp.passRateChange)}${noise} |`);
   out.push(`| forbidden | ${a.counts.forbidden} | ${b.counts.forbidden} | ${cmp.forbiddenChange >= 0 ? '+' : ''}${cmp.forbiddenChange} |`);
   out.push(`| errors | ${a.counts.error} | ${b.counts.error} | ${cmp.errorChange >= 0 ? '+' : ''}${cmp.errorChange} |`);
   out.push(`| latency p50 | ${ms(a.latencyP50)} | ${ms(b.latencyP50)} | ${signedMs(cmp.latencyP50Change)} |`);
   out.push(`| latency p95 | ${ms(a.latencyP95)} | ${ms(b.latencyP95)} | ${signedMs(cmp.latencyP95Change)} |`);
   out.push('');
+  const note = detectable(cmp);
+  if (note) out.push(`<sub>${esc(note)}</sub>`, '');
   if (cmp.transitions.length) {
-    out.push('| change | case |', '|---|---|');
-    for (const t of cmp.transitions) out.push(`| ${esc(t.change)} | \`${esc(t.caseId)}\` |`);
+    out.push('| change | case | passed |', '|---|---|---|');
+    for (const t of cmp.transitions) out.push(`| ${esc(t.change)} | ${code(t.caseId)} | ${t.passes ? esc(`${t.passes[0]} → ${t.passes[1]}`) : ''} |`);
     out.push('');
   }
+  // a case that is gone can hide one that broke, so it is said out loud
+  if (cmp.onlyInBaseline.length) out.push(`**Not run, but in the baseline:** ${cmp.onlyInBaseline.map((id) => code(id)).join(', ')}`, '');
+  if (cmp.onlyInCandidate.length) out.push(`New cases: ${cmp.onlyInCandidate.map((id) => code(id)).join(', ')}`, '');
   return out.join('\n');
 }
 

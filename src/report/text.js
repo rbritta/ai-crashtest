@@ -1,7 +1,7 @@
 'use strict';
 // The terminal report.
 
-const { pct, signedPct, ms, signedMs, interval, why, byStatus } = require('./common');
+const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, why, byStatus } = require('./common');
 
 function painter(color) {
   const wrap = (code) => (s) => (color ? `\u001b[${code}m${s}\u001b[0m` : String(s));
@@ -19,6 +19,7 @@ function runText(run, { color = false, gate } = {}) {
   const counts = ['pass', 'fail', 'forbidden', 'abstain', 'error'].map((k) => p[STATUS_COLOR[k]](`${k} ${s.counts[k]}`)).join('  ');
   lines.push(`  ${counts}   ${p.dim(`${s.attempts} attempts, ${s.cases} cases${s.skipped ? `, ${s.skipped} skipped` : ''}`)}`);
   lines.push(`  pass rate ${p.bold(pct(s.passRate))}  ${p.dim(interval(s))}`);
+  if (s.scorable) lines.push(`  forbidden ${p.dim(forbiddenLine(s))}`);
   lines.push(`  latency p50 ${ms(s.latencyP50)} p95 ${ms(s.latencyP95)}${s.replayed ? p.dim(' (as recorded)') : ''}`);
   if (s.flaky.length) lines.push(p.yellow(`  flaky (passed in some repeats only): ${s.flaky.join(', ')}`));
   const bad = run.results.filter((r) => r.status !== 'pass').sort(byStatus);
@@ -35,8 +36,11 @@ function runText(run, { color = false, gate } = {}) {
     lines.push('', p.dim('  SKIPPED'));
     for (const k of run.skipped) lines.push(p.dim(`    ${k.caseId}  ${k.reason}`));
   }
-  if (run.lock && run.lock.unlocked && run.lock.unlocked.length && run.lock.present) {
-    lines.push('', p.yellow(`  not locked yet: ${run.lock.unlocked.join(', ')} (run \`crashtest lock\` after reviewing them)`));
+  if (run.lock && run.lock.present) {
+    const say = (ids, what) => ids && ids.length && lines.push('', p.yellow(`  ${what}: ${ids.join(', ')} (run \`crashtest lock\` after reviewing)`));
+    say(run.lock.unlocked, 'not locked yet');
+    say(run.lock.removed, 'locked but gone');
+    say(run.lock.withdrawn, 'locked but no longer confirmed');
   }
   if (gate) lines.push('', gateText(gate, p));
   if (run.file) lines.push(p.dim(`  saved ${run.file}`));
@@ -52,20 +56,25 @@ function compareText(cmp, { color = false, gate } = {}) {
   const p = painter(color);
   const a = cmp.baseline.summary;
   const b = cmp.candidate.summary;
-  const lines = [p.bold(`ai-crashtest · ${cmp.suite} · ${cmp.baseline.label} -> ${cmp.candidate.label}`)];
-  const row = (name, x, y, change) => `  ${name.padEnd(12)} ${String(x).padStart(10)}  ${String(y).padStart(10)}  ${change}`;
-  lines.push(p.dim(row('', cmp.baseline.label.slice(0, 10), cmp.candidate.label.slice(0, 10), 'change')));
+  const [la, lb] = labels(cmp);
+  const lines = [p.bold(`ai-crashtest · ${cmp.suite} · ${la} -> ${lb}`)];
+  const width = Math.max(10, la.length, lb.length);
+  const row = (name, x, y, change) => `  ${name.padEnd(12)} ${String(x).padStart(width)}  ${String(y).padStart(width)}  ${change}`;
+  lines.push(p.dim(row('', la, lb, 'change')));
   const noise = cmp.withinNoise === null ? '' : cmp.withinNoise ? p.dim(' (within noise)') : p.bold(' (beyond noise)');
   lines.push(row('pass rate', pct(a.passRate), pct(b.passRate), signedPct(cmp.passRateChange) + noise));
   lines.push(row('forbidden', a.counts.forbidden, b.counts.forbidden, cmp.forbiddenChange > 0 ? p.magenta(`+${cmp.forbiddenChange}`) : String(cmp.forbiddenChange)));
   lines.push(row('errors', a.counts.error, b.counts.error, String(cmp.errorChange)));
   lines.push(row('latency p50', ms(a.latencyP50), ms(b.latencyP50), signedMs(cmp.latencyP50Change)));
   lines.push(row('latency p95', ms(a.latencyP95), ms(b.latencyP95), signedMs(cmp.latencyP95Change)));
+  const note = detectable(cmp);
+  if (note) lines.push(p.dim(`  ${note}`));
   if (cmp.transitions.length) {
     lines.push('');
     for (const t of cmp.transitions) {
       const paint = t.change === 'fixed' ? p.green : t.change === 'broke' || t.change === 'now forbidden' ? p.red : p.yellow;
-      lines.push(`  ${paint(t.change.padEnd(16))} ${t.caseId}`);
+      const passes = t.passes ? p.dim(`  ${t.passes[0]} -> ${t.passes[1]} passed`) : '';
+      lines.push(`  ${paint(t.change.padEnd(16))} ${t.caseId}${passes}`);
     }
   }
   if (cmp.onlyInCandidate.length) lines.push(p.dim(`  new cases: ${cmp.onlyInCandidate.join(', ')}`));
