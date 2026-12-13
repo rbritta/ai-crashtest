@@ -114,7 +114,7 @@ const runs = DATA.runs;
 const el = (tag, attrs = {}, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'class') n.className = v; else n.setAttribute(k, v); } for (const kid of kids) if (kid != null) n.append(kid); return n; };
 const show = (v) => v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v, null, 2);
 const clip = (s, n) => s.length > n ? s.slice(0, n) + ' ...' : s;
-const chip = (status) => el('span', { class: 'chip ' + status }, status);
+const chip = (status, text) => el('span', { class: 'chip ' + status }, text || status);
 const transitions = new Map((DATA.comparison ? DATA.comparison.transitions : []).map((t) => [t.caseId, t]));
 const caseIds = [...new Set(runs.flatMap((r) => r.results.map((x) => x.caseId)))];
 const rowsOf = (run, id) => run.results.filter((x) => x.caseId === id);
@@ -159,13 +159,15 @@ function render() {
   tbody.textContent = '';
   for (const id of caseIds) {
     const states = runs.map((r) => worst(rowsOf(r, id)));
+    // with repeats, the chip says how many attempts passed: "fail 1/3" is not "fail 0/3"
+    const counts = runs.map((r) => { const rs = rowsOf(r, id); const scored = rs.filter((x) => x.status !== 'error'); return rs.length > 1 && new Set(rs.map((x) => x.status)).size > 1 ? ' · ' + scored.filter((x) => x.status === 'pass').length + '/' + scored.length + ' passed' : ''; });
     const t = transitions.get(id);
     if (filter === 'changed' && !t) continue;
     if (filter === 'forbidden' && !states.includes('forbidden')) continue;
     if (filter === 'failing' && states[states.length - 1] === 'pass') continue;
     const first = runs.map((r) => rowsOf(r, id)[0]).find(Boolean);
     const tr = el('tr', { class: 'case', tabindex: '0', id: 'case-' + id }, el('td', {}, el('div', { class: 'id' }, id), el('div', { class: 'tags' }, (first.tags || []).join(' · '))));
-    for (const s of states) tr.append(el('td', {}, chip(s)));
+    states.forEach((s, i) => tr.append(el('td', {}, chip(s, s + counts[i]))));
     if (DATA.comparison) tr.append(el('td', {}, t ? el('span', { class: 'change ' + t.change.replace(/\\s+/g, '-') }, t.change) : ''));
     const open = () => { const next = tr.nextElementSibling; if (next && next.classList.contains('detail')) { next.remove(); return; } const d = el('tr', { class: 'detail' }, el('td', { colspan: String(states.length + (DATA.comparison ? 2 : 1)) }, detail(id))); tr.after(d); history.replaceState(null, '', '#' + encodeURIComponent(id)); };
     tr.addEventListener('click', open);

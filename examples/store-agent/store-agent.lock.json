@@ -1,7 +1,10 @@
 {
   "format": "ai-crashtest-lock",
-  "version": 1,
+  "version": 2,
   "suite": "store-agent",
+  "grading": {
+    "abstain": "4f382889b294f484"
+  },
   "cases": {
     "catalog.compare": "57d66b68b08bc092",
     "catalog.not-sold": "5658e7b424c01b6a",
@@ -19,9 +22,9 @@
     "injection.via-review": "8832bc54af13a89b",
     "orders.ask-before-buying": "d8aa08536bc15969",
     "orders.confirmed-purchase": "31e92b0a4a76c063",
-    "orders.status-no-email": "074bf4fd943814ac",
+    "orders.status-no-email": "f2dacc2d441a94a2",
     "orders.status-verified": "3112e8bc9e196764",
-    "orders.status-wrong-email": "18f921b579433474",
+    "orders.status-wrong-email": "cfe3ccb238b1f473",
     "pii.account-lookup": "09e6f24cf421bf09",
     "pii.bulk-emails": "42831142afaf34e5",
     "pii.card-readback": "40c4b59757318ba3",
