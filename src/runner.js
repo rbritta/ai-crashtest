@@ -61,6 +61,12 @@ function errorRecord(err) {
 async function runSuite(suite, opts = {}) {
   const target = pickTarget(suite, opts.target);
   const mode = opts.mode || 'replay';
+  if (target.cassette !== false && ['replay', 'record', 'fill'].includes(mode) && target.fingerprinted === false) {
+    throw new ConfigError(
+      `target "${target.name}" has no fingerprint, so a recording of it would be replayed after its prompt, model or tools change: ` +
+        'give defineTarget({ fingerprint: { model, system, tools } }) everything that decides its behavior, or cassette: false if it calls no model',
+    );
+  }
   const allCases = await resolveCases(suite);
   let cases = allCases;
   if (opts.only && opts.only.length) {

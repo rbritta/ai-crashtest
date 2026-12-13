@@ -11,15 +11,17 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 /**
  * A target: the thing under test. `run(input, ctx)` returns the output (a string, or an object with
- * `text`, `data`, `toolCalls`, `usage`, `model`...). `fingerprint` is whatever decides its
- * behavior (model, prompt, tools, settings); a cassette answer is only replayed for the same fingerprint,
- * so a changed prompt is never scored with an old recording. `cassette: false` for targets that call
- * no model.
+ * `text`, `data`, `toolCalls`, `usage`, `model`...). `fingerprint` is everything that decides its
+ * behavior besides the input (model, prompt, tool definitions and the data they serve, settings;
+ * functions in it count by their source text). A cassette answer is only replayed for the same
+ * fingerprint, so a changed prompt is never scored with an old recording. A target that uses the
+ * cassette must give one: the source of `run` alone misses a prompt or a model it imports.
+ * `cassette: false` for targets that call no model.
  */
 function defineTarget({ name, run, fingerprint, cassette = true, description } = {}) {
   if (typeof run !== 'function') throw new Error('a target needs run(input, ctx)');
   if (!name || !ID.test(name)) throw new Error(`a target needs a name made of letters, digits and . _ : - (got ${JSON.stringify(name)})`);
-  return { name, run, fingerprint: fingerprint ?? { source: run.toString() }, cassette, description: description || '' };
+  return { name, run, fingerprint: fingerprint ?? { source: run.toString() }, fingerprinted: fingerprint !== undefined, cassette, description: description || '' };
 }
 
 function asTarget(value, fallbackName) {

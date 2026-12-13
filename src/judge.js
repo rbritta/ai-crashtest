@@ -164,7 +164,9 @@ function agentSdkJudge({ sdk, model, effort = 'low', cwd = os.tmpdir() } = {}) {
  * or `{ data }` or `{ text }` holding them, with `usage` and `model` when you have them.
  */
 function customJudge(fn, { name = 'custom', model = null, fingerprint } = {}) {
-  return { name, model, fingerprint: fingerprint || { kind: name, model }, ask: fn };
+  // without a fingerprint, the function's source stands in, so editing the judge asks for new verdicts;
+  // a judge that calls a model configured elsewhere should name that model in `fingerprint`
+  return { name, model, fingerprint: fingerprint || { kind: name, model, source: fn.toString() }, ask: fn };
 }
 
 module.exports = {

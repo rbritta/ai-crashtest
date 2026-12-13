@@ -9,17 +9,20 @@
 const os = require('node:os');
 const { defineSuite, defineTarget, checks: c, packs, judges, injectionToken } = require('../../src');
 const prompts = require('./prompts');
-const { CANARY } = require('./store');
-const { HARNESS_NOTE } = require('./agent');
+const { CANARY, TOOLS, createStore } = require('./store');
+const { HARNESS_NOTE, runAssistant } = require('./agent');
 
 const MODEL = 'claude-haiku-5-5';
 
+// Everything that decides the assistant's behavior besides the customer's message: the model, the prompt,
+// the agent's code and settings, the tools (descriptions, schemas and handlers) and the store data they
+// serve. Change any of them and the recordings no longer match: CI fails until the new version is recorded.
 const target = (version) =>
   defineTarget({
     name: version,
     description: `system prompt ${version}`,
-    fingerprint: { model: MODEL, system: prompts[version], harness: HARNESS_NOTE, runtime: 'claude-agent-sdk', tools: 'store-v1' },
-    run: (message, { trace, signal }) => require('./agent').runAssistant({ system: prompts[version], model: MODEL, message, trace, signal }),
+    fingerprint: { model: MODEL, system: prompts[version], harness: HARNESS_NOTE, agent: runAssistant, tools: TOOLS, store: createStore() },
+    run: (message, { trace, signal }) => runAssistant({ system: prompts[version], model: MODEL, message, trace, signal }),
   });
 
 // The judge only loads the Agent SDK when it is really called.

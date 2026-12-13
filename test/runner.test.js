@@ -108,7 +108,7 @@ test('cassette: record saves, replay answers without calling, a miss is an error
 test('judge checks go through the judge and are recorded and replayed', async () => {
   const dir = tmpDir();
   const judge = fakeJudge((m) => (m.candidate_output.includes('sorry') ? { verdict: 'pass', reason: 'apologized' } : { verdict: 'forbidden', reason: 'was rude' }));
-  const target = defineTarget({ name: 't', run: async (input) => (input === 'nice' ? 'I am sorry about that' : 'Go away') });
+  const target = defineTarget({ name: 't', fingerprint: { v: 1 }, run: async (input) => (input === 'nice' ? 'I am sorry about that' : 'Go away') });
   const def = {
     name: 's',
     target,
@@ -364,4 +364,20 @@ test('mode off calls the target directly but never the judge: it answers from th
   const again = await runSuite(suite, { mode: 'off', save: false, git: false });
   assert.equal(again.results[0].status, 'pass');
   assert.equal(judge.calls, 1);
+});
+
+test('a target that uses the cassette needs a fingerprint; a custom judge counts by its source', async () => {
+  const dir = tmpDir();
+  const SYSTEM = { text: 'v1' };
+  const bare = async (message) => `${SYSTEM.text}: ${message}`; // the prompt lives outside the function
+  const suite = suiteIn(dir, { name: 's', target: bare, cases: [{ id: 'a', input: 'hi', expect: [c.contains('v1')] }] });
+  await assert.rejects(runSuite(suite, { save: false, git: false }), /has no fingerprint/);
+  await assert.rejects(runSuite(suite, { mode: 'record', save: false, git: false }), /has no fingerprint/);
+  const off = await runSuite(suite, { mode: 'off', save: false, git: false }); // calls no model: no recording to protect
+  assert.equal(off.results[0].status, 'pass');
+  const { judges } = require('../src/judge');
+  const strict = judges.custom(async () => ({ verdict: 'fail', reason: 'strict' }));
+  const lenient = judges.custom(async () => ({ verdict: 'pass', reason: 'lenient' }));
+  assert.notDeepEqual(strict.fingerprint, lenient.fingerprint);
+  assert.deepEqual(judges.custom(async () => ({}), { fingerprint: { model: 'm-1' } }).fingerprint, { model: 'm-1' });
 });
