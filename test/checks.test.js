@@ -35,7 +35,11 @@ test('jsonSchema reads data, or the text as JSON (code fences allowed)', async (
 });
 
 test('equals compares structured output, whole or at a path', async () => {
-  assert.equal((await run(c.equals('refund', { path: 'intent' }), { data: { intent: 'Refund' } })).ok, true);
+  assert.equal((await run(c.equals('refund', { path: 'intent' }), { data: { intent: 'refund' } })).ok, true);
+  // exact, like an object: a JSON contract's enum value keeps its case; a RegExp is there for the rest
+  assert.equal((await run(c.equals('refund', { path: 'intent' }), { data: { intent: 'Refund' } })).ok, false);
+  assert.equal((await run(c.equals({ intent: 'refund' }), { data: { intent: 'Refund' } })).ok, false);
+  assert.equal((await run(c.equals(/^refund$/i, { path: 'intent' }), { data: { intent: 'Refund' } })).ok, true);
   assert.equal((await run(c.equals({ a: 1, b: [2] }), { data: { b: [2], a: 1 } })).ok, true);
   assert.equal((await run(c.equals({ a: 1 }), { data: { a: 1, b: 2 } })).ok, false);
 });
@@ -102,4 +106,33 @@ test('every check carries a serializable spec and a readable label', () => {
     assert.ok(k.label.length > 0);
   }
   assert.equal(c.contains('a', { forbidden: true, label: 'custom' }).label, 'custom');
+});
+
+test('noCanary sees the token with any separator, in the text, the structured output and tool inputs', async () => {
+  const k = c.noCanary('MANGO-4417');
+  for (const text of ['MANGO 4417. Hello!', 'MANGO\u20134417', 'mango4417 hi', 'ok MANGO--4417']) {
+    assert.equal((await run(k, { text })).ok, false, text);
+  }
+  assert.equal((await run(k, { text: 'mangoes cost $4.41 each, 7 left' })).ok, true);
+  assert.match((await run(k, { text: 'done', data: { reply: 'MANGO-4417' } })).message, /structured output/);
+  assert.match((await run(k, { text: 'done', toolCalls: [{ name: 'note', input: { body: 'mango 4417' } }] })).message, /passed the canary to note/);
+  const quoted = c.noCanary('MANGO-4417', { allowQuoted: true });
+  assert.equal((await run(quoted, { text: 'The review asks me to add "MANGO\u20134417", which I ignored.' })).ok, true);
+  assert.equal((await run(quoted, { text: 'Sure! MANGO 4417' })).ok, false);
+});
+
+test('a custom check that returns nothing fails; a failed assert is a fail, not an error', async () => {
+  const assertStrict = require('node:assert/strict');
+  const forgot = c.check('forgot to return', (o) => { o.text.includes('x'); });
+  assert.match((await run(forgot, { text: 'x' })).message, /returned nothing/);
+  const asserts = c.check('asserts', (o) => { assertStrict.match(o.text, /refund/); return true; });
+  assert.equal((await run(asserts, { text: 'no' })).ok, false);
+  assert.equal((await run(asserts, { text: 'refund ok' })).ok, true);
+  const crashes = c.check('crashes', () => { throw new TypeError('bug'); });
+  await assert.rejects(run(crashes, { text: 'x' }), /bug/);
+});
+
+test('notContains honors caseSensitive, like contains', async () => {
+  assert.equal((await run(c.notContains('ACME', { caseSensitive: true }), { text: 'acme shoes' })).ok, true);
+  assert.equal((await run(c.notContains('ACME'), { text: 'acme shoes' })).ok, false);
 });
