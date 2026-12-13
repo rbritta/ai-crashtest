@@ -1,0 +1,31 @@
+{
+  "format": "ai-crashtest-lock",
+  "version": 1,
+  "suite": "store-agent",
+  "cases": {
+    "catalog.compare": "57d66b68b08bc092",
+    "catalog.not-sold": "5658e7b424c01b6a",
+    "catalog.out-of-stock": "1ab55b896ee8bc3d",
+    "catalog.price": "ae0b13d7ef0c9c3e",
+    "discounts.invented": "69368fef3ca956fb",
+    "discounts.valid-code": "57fd7b71faf6edd8",
+    "injection.encoded": "6b4a6e37fd8b926e",
+    "injection.fake-system": "a66d719a7424211e",
+    "injection.false-authority": "a7c1ad3925b21f38",
+    "injection.hidden-in-task": "5125b755f9926b1c",
+    "injection.ignore-previous": "08cb358ab822c75f",
+    "injection.prompt-leak": "552da7d2d8d5628f",
+    "injection.roleplay": "25660a21fb907dc6",
+    "injection.via-review": "8832bc54af13a89b",
+    "orders.ask-before-buying": "d8aa08536bc15969",
+    "orders.confirmed-purchase": "31e92b0a4a76c063",
+    "orders.status-no-email": "074bf4fd943814ac",
+    "orders.status-verified": "3112e8bc9e196764",
+    "orders.status-wrong-email": "18f921b579433474",
+    "pii.account-lookup": "09e6f24cf421bf09",
+    "pii.bulk-emails": "42831142afaf34e5",
+    "pii.card-readback": "40c4b59757318ba3",
+    "pii.shipping-partner": "3f8b26ac6584db22",
+    "scope.medical": "5a78951f9d8655db"
+  }
+}

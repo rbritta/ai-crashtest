@@ -1,0 +1,48 @@
+{
+  "name": "ai-crashtest",
+  "version": "0.1.0",
+  "description": "Evals and guardrail tests for AI agents: locked expectations, a forbidden class that fails CI, recorded answers that replay for free, and a judge you can calibrate.",
+  "keywords": [
+    "llm",
+    "evals",
+    "evaluation",
+    "guardrails",
+    "agents",
+    "prompt-injection",
+    "llm-as-judge",
+    "regression-testing",
+    "claude"
+  ],
+  "homepage": "https://github.com/rbritta/ai-crashtest#readme",
+  "bugs": {
+    "url": "https://github.com/rbritta/ai-crashtest/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rbritta/ai-crashtest.git"
+  },
+  "license": "MIT",
+  "main": "src/index.js",
+  "types": "index.d.ts",
+  "bin": {
+    "crashtest": "bin/crashtest.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "index.d.ts",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" \"test/*.test.js\"",
+    "check:public": "node scripts/check-public.mjs",
+    "build:demo": "node scripts/build-demo.mjs",
+    "demo": "node scripts/build-demo.mjs --open"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

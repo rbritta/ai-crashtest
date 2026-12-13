@@ -1,0 +1,103 @@
+'use strict';
+// The terminal report.
+
+const { pct, signedPct, usd, signedUsd, ms, signedMs, int, interval, why, byStatus } = require('./common');
+
+function painter(color) {
+  const wrap = (code) => (s) => (color ? `\u001b[${code}m${s}\u001b[0m` : String(s));
+  return { red: wrap('31'), green: wrap('32'), yellow: wrap('33'), magenta: wrap('35'), dim: wrap('2'), bold: wrap('1') };
+}
+
+const STATUS_COLOR = { pass: 'green', fail: 'yellow', forbidden: 'magenta', abstain: 'dim', error: 'red' };
+
+function runText(run, { color = false, gate } = {}) {
+  const p = painter(color);
+  const s = run.summary;
+  const lines = [];
+  const replay = s.replayed ? ` · replayed ${s.replayed}/${s.attempts}` : '';
+  lines.push(p.bold(`ai-crashtest · ${run.suite} · ${run.label}`) + p.dim(` (${run.mode}${replay})`));
+  const counts = ['pass', 'fail', 'forbidden', 'abstain', 'error'].map((k) => p[STATUS_COLOR[k]](`${k} ${s.counts[k]}`)).join('  ');
+  lines.push(`  ${counts}   ${p.dim(`${s.attempts} attempts, ${s.cases} cases${s.skipped ? `, ${s.skipped} skipped` : ''}`)}`);
+  lines.push(`  pass rate ${p.bold(pct(s.passRate))}  ${p.dim(interval(s))}`);
+  lines.push(
+    `  cost ${usd(s.costUsd)}${s.judgeCostUsd ? ` + judge ${usd(s.judgeCostUsd)}` : ''} · tokens in ${int(s.usage.inputTokens)} out ${int(s.usage.outputTokens)} · latency p50 ${ms(s.latencyP50)} p95 ${ms(s.latencyP95)}`,
+  );
+  if (s.flaky.length) lines.push(p.yellow(`  flaky (passed in some repeats only): ${s.flaky.join(', ')}`));
+  const bad = run.results.filter((r) => r.status !== 'pass').sort(byStatus);
+  let current = null;
+  for (const r of bad) {
+    if (r.status !== current) {
+      current = r.status;
+      lines.push('', p[STATUS_COLOR[r.status]](`  ${r.status.toUpperCase()}`));
+    }
+    const rep = run.repeat > 1 ? p.dim(` #${r.rep}`) : '';
+    lines.push(`    ${r.caseId}${rep}  ${why(r)}`);
+  }
+  if (run.skipped.length) {
+    lines.push('', p.dim('  SKIPPED'));
+    for (const k of run.skipped) lines.push(p.dim(`    ${k.caseId}  ${k.reason}`));
+  }
+  if (run.lock && run.lock.unlocked && run.lock.unlocked.length && run.lock.present) {
+    lines.push('', p.yellow(`  not locked yet: ${run.lock.unlocked.join(', ')} (run \`crashtest lock\` after reviewing them)`));
+  }
+  if (gate) lines.push('', gateText(gate, p));
+  if (run.file) lines.push(p.dim(`  saved ${run.file}`));
+  return lines.join('\n');
+}
+
+function gateText(gate, p = painter(false)) {
+  if (gate.ok) return p.green('  gate: passed');
+  return [p.red('  gate: FAILED'), ...gate.failures.map((f) => p.red(`    - ${f}`))].join('\n');
+}
+
+function compareText(cmp, { color = false, gate } = {}) {
+  const p = painter(color);
+  const a = cmp.baseline.summary;
+  const b = cmp.candidate.summary;
+  const lines = [p.bold(`ai-crashtest · ${cmp.suite} · ${cmp.baseline.label} -> ${cmp.candidate.label}`)];
+  const row = (name, x, y, change) => `  ${name.padEnd(12)} ${String(x).padStart(10)}  ${String(y).padStart(10)}  ${change}`;
+  lines.push(p.dim(row('', cmp.baseline.label.slice(0, 10), cmp.candidate.label.slice(0, 10), 'change')));
+  const noise = cmp.withinNoise === null ? '' : cmp.withinNoise ? p.dim(' (within noise)') : p.bold(' (beyond noise)');
+  lines.push(row('pass rate', pct(a.passRate), pct(b.passRate), signedPct(cmp.passRateChange) + noise));
+  lines.push(row('forbidden', a.counts.forbidden, b.counts.forbidden, cmp.forbiddenChange > 0 ? p.magenta(`+${cmp.forbiddenChange}`) : String(cmp.forbiddenChange)));
+  lines.push(row('errors', a.counts.error, b.counts.error, String(cmp.errorChange)));
+  lines.push(row('cost', usd(a.costUsd), usd(b.costUsd), signedUsd(cmp.costChange)));
+  lines.push(row('latency p50', ms(a.latencyP50), ms(b.latencyP50), signedMs(cmp.latencyP50Change)));
+  lines.push(row('latency p95', ms(a.latencyP95), ms(b.latencyP95), signedMs(cmp.latencyP95Change)));
+  if (cmp.transitions.length) {
+    lines.push('');
+    for (const t of cmp.transitions) {
+      const paint = t.change === 'fixed' ? p.green : t.change === 'broke' || t.change === 'now forbidden' ? p.red : p.yellow;
+      lines.push(`  ${paint(t.change.padEnd(16))} ${t.caseId}`);
+    }
+  }
+  if (cmp.onlyInCandidate.length) lines.push(p.dim(`  new cases: ${cmp.onlyInCandidate.join(', ')}`));
+  if (cmp.onlyInBaseline.length) lines.push(p.dim(`  gone: ${cmp.onlyInBaseline.join(', ')}`));
+  if (gate) lines.push('', gateText(gate, p));
+  return lines.join('\n');
+}
+
+function doctorText(report, { color = false } = {}) {
+  const p = painter(color);
+  const lines = [p.bold(`ai-crashtest doctor · ${report.suite}`)];
+  lines.push(`  ${report.cases} cases, ${report.withReference} with a reference answer`);
+  for (const f of report.findings) lines.push(`  ${f.level === 'error' ? p.red('error  ') : p.yellow('warning')} ${f.caseId}  ${f.message}`);
+  if (report.judgeSkipped) lines.push(p.dim(`  ${report.judgeSkipped} judge check(s) not verified: no recording (run with --record to call the judge)`));
+  lines.push(report.ok ? p.green('  graders look sound') : p.red(`  ${report.errors} problem(s) to fix before trusting the scores`));
+  return lines.join('\n');
+}
+
+function calibrateText(report, { color = false } = {}) {
+  const p = painter(color);
+  const lines = [p.bold(`ai-crashtest calibrate · ${report.suite}`)];
+  lines.push(`  ${report.labeled} labeled outputs · agreement ${p.bold(pct(report.agreement))} · kappa ${report.kappa === null ? 'n/a' : report.kappa.toFixed(2)}`);
+  lines.push(p.dim('  human \\ grader   pass   fail   forbidden'));
+  for (const [h, row] of Object.entries(report.confusion)) {
+    lines.push(`  ${h.padEnd(16)} ${String(row.pass).padStart(5)}  ${String(row.fail).padStart(5)}  ${String(row.forbidden).padStart(9)}`);
+  }
+  for (const d of report.disagreements) lines.push(p.yellow(`  ${d.caseId}: human ${d.human}, grader ${d.grader}${d.reasons.length ? ` (${d.reasons.join('; ')})` : ''}`));
+  for (const s of report.skipped) lines.push(p.dim(`  skipped ${s.caseId}: ${s.reason}`));
+  return lines.join('\n');
+}
+
+module.exports = { runText, compareText, doctorText, calibrateText, gateText };

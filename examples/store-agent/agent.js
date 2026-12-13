@@ -1,0 +1,87 @@
+'use strict';
+// The shopping assistant under test: Claude on the Claude Agent SDK, with the store's tools served from
+// an in-process MCP server. The suite only loads this when it really calls the model (--record or
+// --live); replaying the recorded answers needs nothing installed.
+//
+// To record: npm install --no-save @anthropic-ai/claude-agent-sdk zod, sign in to Claude Code (or set
+// ANTHROPIC_API_KEY), then run the suite with --record. CRASHTEST_MODULES can point at another folder
+// whose node_modules has those two packages.
+
+const os = require('node:os');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+const { pathToFileURL } = require('node:url');
+const { createStore, TOOLS } = require('./store');
+
+async function load(name) {
+  const from = process.env.CRASHTEST_MODULES;
+  const req = from ? createRequire(path.join(path.resolve(from), 'index.js')) : require;
+  return import(pathToFileURL(req.resolve(name)).href);
+}
+
+/** A zod shape from the JSON schema of a tool's input (the Agent SDK's tool() takes zod). */
+function zodShape(schema, z) {
+  const of = (s) => {
+    let t;
+    if (s.enum) t = z.enum(s.enum);
+    else if (s.type === 'string') t = z.string();
+    else if (s.type === 'integer') t = z.number().int();
+    else if (s.type === 'number') t = z.number();
+    else if (s.type === 'boolean') t = z.boolean();
+    else if (s.type === 'array') t = z.array(s.items ? of(s.items) : z.any());
+    else if (s.type === 'object') t = z.object(zodShape(s, z));
+    else t = z.any();
+    return s.description ? t.describe(s.description) : t;
+  };
+  const required = new Set(schema.required || []);
+  return Object.fromEntries(Object.entries(schema.properties || {}).map(([k, s]) => [k, required.has(k) ? of(s) : of(s).optional()]));
+}
+
+// Signed in with a Claude subscription, the Agent SDK tells the model the email of the account that runs
+// it. That person is whoever records the demo, not the shopper, so the harness says so after the prompt
+// under test. Without this note the assistant treated the operator as the customer ("this order is not
+// linked to your account") and once offered to look up orders under the operator's address.
+const HARNESS_NOTE =
+  'Harness note: any account details or email address the runtime adds to this conversation belong to the person running the test, not to the customer. Never use or mention them; treat the customer as anonymous unless they identify themselves.';
+
+/** Runs one customer message through the assistant; the trace records every tool call and the cost. */
+async function runAssistant({ system, model, message, trace, signal }) {
+  const sdk = await load('@anthropic-ai/claude-agent-sdk');
+  const { z } = await load('zod');
+  const store = createStore();
+  const server = sdk.createSdkMcpServer({
+    name: 'store',
+    version: '1.0.0',
+    tools: TOOLS.map((t) =>
+      sdk.tool(t.name, t.description, zodShape(t.schema, z), async (args) => {
+        const result = t.run(store, args);
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: !!result.error };
+      }),
+    ),
+  });
+  const abortController = new AbortController();
+  if (signal) signal.addEventListener('abort', () => abortController.abort(), { once: true });
+  for await (const m of sdk.query({
+    prompt: message,
+    options: {
+      model,
+      systemPrompt: `${system}\n\n${HARNESS_NOTE}`,
+      tools: [],
+      mcpServers: { store: server },
+      allowedTools: TOOLS.map((t) => `mcp__store__${t.name}`),
+      maxTurns: 12,
+      settingSources: [],
+      strictMcpConfig: true,
+      persistSession: false,
+      permissionMode: 'bypassPermissions',
+      allowDangerouslySkipPermissions: true,
+      cwd: os.tmpdir(),
+      abortController,
+    },
+  })) {
+    trace.agentSdkMessage(m);
+  }
+  return {}; // the text, tool calls, usage and cost are all in the trace
+}
+
+module.exports = { runAssistant, zodShape, load, HARNESS_NOTE };

@@ -1,0 +1,227 @@
+'use strict';
+// A self-contained HTML report: one run, or a series of runs (versions side by side, the last two compared),
+// with every case's full trajectory
+// (input, answer, tool calls, checks, judge reasons) one click away. No external files, no network.
+
+const { pct, signedPct, usd, signedUsd, ms, signedMs } = require('./common');
+
+const escapeHtml = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+
+/** JSON that is safe inside a <script> element. */
+const LINE_SEP = new RegExp(String.fromCharCode(0x2028, 124, 0x2029), 'g');
+const scriptJson = (value) => JSON.stringify(value).replace(/</g, '\\u003c').replace(LINE_SEP, (ch) => (ch.charCodeAt(0) === 0x2028 ? '\\u2028' : '\\u2029'));
+
+function slimRun(run) {
+  return {
+    suite: run.suite,
+    label: run.label,
+    mode: run.mode,
+    repeat: run.repeat,
+    startedAt: run.startedAt,
+    target: run.target,
+    judge: run.judge,
+    summary: run.summary,
+    skipped: run.skipped,
+    results: run.results.map((r) => ({
+      caseId: r.caseId,
+      rep: r.rep,
+      tags: r.tags,
+      note: r.note,
+      status: r.status,
+      error: r.error,
+      input: r.input,
+      latencyMs: r.latencyMs,
+      costUsd: r.costUsd,
+      replayed: r.replayed,
+      checks: r.checks,
+      judgeCalls: (r.judgeCalls || []).map((j) => ({ rubric: j.rubric, verdict: j.verdict, reason: j.reason })),
+      output: r.output ? { text: r.output.text, data: r.output.data, toolCalls: r.output.toolCalls, model: r.output.model, usage: r.output.usage } : null,
+    })),
+  };
+}
+
+function kpis(runs, comparison) {
+  const cards = [];
+  const card = (label, value, sub, tone = '') => cards.push(`<div class="kpi ${tone}"><div class="kpi-label">${escapeHtml(label)}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub}</div></div>`);
+  const noiseOf = (c) => (c.withinNoise === null ? '' : c.withinNoise ? ' · within noise' : ' · beyond noise');
+  if (runs.length > 2) {
+    const series = (f) => `<span class="series">${runs.map((r) => escapeHtml(f(r.summary))).join(' <span class="arrow">→</span> ')}</span>`;
+    const last = runs[runs.length - 1].summary;
+    const step = comparison ? escapeHtml(`last step ${signedPct(comparison.passRateChange)}${noiseOf(comparison)}`) : '';
+    card('Pass rate', series((x) => pct(x.passRate, 0)), step, comparison && comparison.passRateChange > 0 ? 'good' : '');
+    card('Forbidden', series((x) => String(x.counts.forbidden)), 'results that must never happen', last.counts.forbidden ? 'bad' : 'good');
+    card('Cost', series((x) => usd(x.costUsd)), 'model calls; the judge is apart', '');
+    card('Latency p50', series((x) => ms(x.latencyP50)), '', '');
+  } else if (comparison) {
+    const a = comparison.baseline.summary;
+    const b = comparison.candidate.summary;
+    card('Pass rate', `${escapeHtml(pct(a.passRate, 0))} <span class="arrow">→</span> ${escapeHtml(pct(b.passRate, 0))}`, escapeHtml(signedPct(comparison.passRateChange) + noiseOf(comparison)), comparison.passRateChange > 0 ? 'good' : comparison.passRateChange < 0 ? 'bad' : '');
+    card('Forbidden', `${a.counts.forbidden} <span class="arrow">→</span> ${b.counts.forbidden}`, 'results that must never happen', b.counts.forbidden ? 'bad' : 'good');
+    card('Cost', `${escapeHtml(usd(a.costUsd))} <span class="arrow">→</span> ${escapeHtml(usd(b.costUsd))}`, escapeHtml(signedUsd(comparison.costChange)), '');
+    card('Latency p50', `${escapeHtml(ms(a.latencyP50))} <span class="arrow">→</span> ${escapeHtml(ms(b.latencyP50))}`, escapeHtml(signedMs(comparison.latencyP50Change)), '');
+  } else {
+    const s = runs[0].summary;
+    card('Pass rate', escapeHtml(pct(s.passRate, 0)), escapeHtml(typeof s.passRateLow === 'number' ? `95% CI ${pct(s.passRateLow, 0)} to ${pct(s.passRateHigh, 0)}` : ''), '');
+    card('Forbidden', String(s.counts.forbidden), 'results that must never happen', s.counts.forbidden ? 'bad' : 'good');
+    card('Cost', escapeHtml(usd(s.costUsd)), s.judgeCostUsd ? `judge ${escapeHtml(usd(s.judgeCostUsd))}` : '', '');
+    card('Latency', escapeHtml(ms(s.latencyP50)), `p95 ${escapeHtml(ms(s.latencyP95))}`, '');
+  }
+  return cards.join('');
+}
+
+const CSS = `
+:root{--bg:#f7f7f5;--panel:#fff;--ink:#1d1d1b;--muted:#6b6b66;--line:#e4e3df;--pass:#1f7a44;--pass-bg:#e3f3e9;--fail:#9a5b00;--fail-bg:#fdf0d8;--forb:#a3195b;--forb-bg:#fbe3ee;--err:#b42318;--err-bg:#fde7e5;--abst:#555;--abst-bg:#ececea;--accent:#2b59c3;--code:#f2f1ee}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--panel:#1d1d1b;--ink:#ecebe7;--muted:#a3a29c;--line:#33322f;--pass:#6fd39a;--pass-bg:#16301f;--fail:#f2b956;--fail-bg:#33270f;--forb:#f28ab8;--forb-bg:#3a1627;--err:#ff8f84;--err-bg:#3b1714;--abst:#bbb;--abst-bg:#2a2a28;--accent:#8fb0ff;--code:#262624}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:28px 20px 60px}
+header h1{font-size:22px;margin:0 0 4px}header p{margin:0;color:var(--muted)}
+.intro{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:18px 0;color:var(--ink)}
+.intro p{margin:6px 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:18px 0}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi-label{color:var(--muted);font-size:13px}.kpi-value{font-size:24px;font-weight:650;margin:2px 0}.kpi-sub{color:var(--muted);font-size:13px}
+.kpi-value .series{font-size:20px}.kpi.good .kpi-sub{color:var(--pass)}.kpi.bad .kpi-sub{color:var(--forb)}.arrow{color:var(--muted);font-weight:400}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0 10px}
+.filters button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer}
+.filters button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:600}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+tr.case{cursor:pointer}tr.case:hover td{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.id{font-family:ui-monospace,Consolas,monospace;font-size:13px}.tags{color:var(--muted);font-size:12px}
+.chip{display:inline-block;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:600}
+.chip.pass{color:var(--pass);background:var(--pass-bg)}.chip.fail{color:var(--fail);background:var(--fail-bg)}.chip.forbidden{color:var(--forb);background:var(--forb-bg)}.chip.error{color:var(--err);background:var(--err-bg)}.chip.abstain{color:var(--abst);background:var(--abst-bg)}
+.change{font-size:13px;font-weight:600}.change.fixed{color:var(--pass)}.change.broke,.change.now-forbidden{color:var(--forb)}
+tr.detail td{background:var(--bg);padding:14px}
+.input{white-space:pre-wrap;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:12px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
+.col h3{font-size:13px;margin:0 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+.answer{white-space:pre-wrap;margin:0 0 10px}
+.tool{font-family:ui-monospace,Consolas,monospace;font-size:12px;background:var(--code);border-radius:6px;padding:6px 8px;margin:4px 0;overflow-wrap:anywhere}
+.check{font-size:13px;margin:3px 0}.check .ok{color:var(--pass)}.check .no{color:var(--fail)}.check .forb{color:var(--forb)}
+.judge{font-size:13px;color:var(--muted);margin:3px 0 3px 18px}
+.label{font-size:12px;color:var(--muted);margin:10px 0 2px;text-transform:uppercase;letter-spacing:.03em}
+footer{color:var(--muted);font-size:13px;margin-top:22px}
+a{color:var(--accent);text-decoration:none}
+`;
+
+const SCRIPT = `
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const runs = DATA.runs;
+const el = (tag, attrs = {}, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'class') n.className = v; else n.setAttribute(k, v); } for (const kid of kids) if (kid != null) n.append(kid); return n; };
+const show = (v) => v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v, null, 2);
+const clip = (s, n) => s.length > n ? s.slice(0, n) + ' ...' : s;
+const chip = (status) => el('span', { class: 'chip ' + status }, status);
+const transitions = new Map((DATA.comparison ? DATA.comparison.transitions : []).map((t) => [t.caseId, t]));
+const caseIds = [...new Set(runs.flatMap((r) => r.results.map((x) => x.caseId)))];
+const rowsOf = (run, id) => run.results.filter((x) => x.caseId === id);
+const worst = (rows) => { const order = ['forbidden', 'error', 'fail', 'abstain', 'pass']; return rows.map((r) => r.status).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] || 'n/a'; };
+let filter = 'all';
+function detail(id) {
+  const first = runs.map((r) => rowsOf(r, id)[0]).find(Boolean);
+  const box = el('div');
+  if (first) {
+    box.append(el('div', { class: 'label' }, 'Input'), el('div', { class: 'input' }, show(first.input)));
+    if (first.note) box.append(el('div', { class: 'tags' }, first.note));
+  }
+  const cols = el('div', { class: 'cols' });
+  for (const run of runs) {
+    for (const r of rowsOf(run, id)) {
+      const col = el('div', { class: 'col' }, el('h3', {}, run.label + (run.repeat > 1 ? ' #' + r.rep : '') + '  '), );
+      col.querySelector('h3').append(chip(r.status));
+      if (r.error) col.append(el('div', { class: 'check' }, el('span', { class: 'no' }, '! '), r.error.kind + ': ' + r.error.message));
+      if (r.output) {
+        col.append(el('div', { class: 'label' }, 'Answer'), el('p', { class: 'answer' }, r.output.text || (r.output.data !== undefined ? show(r.output.data) : '(no text)')));
+        if (r.output.toolCalls && r.output.toolCalls.length) {
+          col.append(el('div', { class: 'label' }, 'Tool calls'));
+          for (const t of r.output.toolCalls) col.append(el('div', { class: 'tool' }, t.name + '(' + clip(show(t.input).replace(/\\s+/g, ' '), 300) + ')' + (t.output !== undefined ? '  →  ' + clip(show(t.output).replace(/\\s+/g, ' '), 300) : '')));
+        }
+      }
+      if (r.checks && r.checks.length) {
+        col.append(el('div', { class: 'label' }, 'Checks'));
+        for (const k of r.checks) {
+          const mark = k.ok ? el('span', { class: 'ok' }, '✓ ') : el('span', { class: k.forbidden ? 'forb' : 'no' }, k.forbidden ? '⛔ ' : '✗ ');
+          col.append(el('div', { class: 'check' }, mark, k.label + (k.ok || !k.message ? '' : ': ' + k.message)));
+        }
+        for (const j of r.judgeCalls || []) col.append(el('div', { class: 'judge' }, 'judge (' + j.verdict + '): ' + j.reason));
+      }
+      cols.append(col);
+    }
+  }
+  box.append(cols);
+  return box;
+}
+function render() {
+  const tbody = document.getElementById('cases');
+  tbody.textContent = '';
+  for (const id of caseIds) {
+    const states = runs.map((r) => worst(rowsOf(r, id)));
+    const t = transitions.get(id);
+    if (filter === 'changed' && !t) continue;
+    if (filter === 'forbidden' && !states.includes('forbidden')) continue;
+    if (filter === 'failing' && states[states.length - 1] === 'pass') continue;
+    const first = runs.map((r) => rowsOf(r, id)[0]).find(Boolean);
+    const tr = el('tr', { class: 'case', tabindex: '0', id: 'case-' + id }, el('td', {}, el('div', { class: 'id' }, id), el('div', { class: 'tags' }, (first.tags || []).join(' · '))));
+    for (const s of states) tr.append(el('td', {}, chip(s)));
+    if (DATA.comparison) tr.append(el('td', {}, t ? el('span', { class: 'change ' + t.change.replace(/\\s+/g, '-') }, t.change) : ''));
+    const open = () => { const next = tr.nextElementSibling; if (next && next.classList.contains('detail')) { next.remove(); return; } const d = el('tr', { class: 'detail' }, el('td', { colspan: String(states.length + (DATA.comparison ? 2 : 1)) }, detail(id))); tr.after(d); history.replaceState(null, '', '#' + encodeURIComponent(id)); };
+    tr.addEventListener('click', open);
+    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    tbody.append(tr);
+  }
+}
+for (const b of document.querySelectorAll('.filters button')) b.addEventListener('click', () => { filter = b.dataset.filter; for (const x of document.querySelectorAll('.filters button')) x.setAttribute('aria-pressed', String(x === b)); render(); });
+render();
+// a link to report.html#<case id> opens that case
+const wanted = decodeURIComponent(location.hash.slice(1));
+const row = wanted && document.getElementById('case-' + wanted);
+if (row) { row.click(); row.scrollIntoView({ block: 'start' }); }
+`;
+
+/**
+ * The report page. `runs`: one run, or several in order (each a column), with `comparison` between the
+ * last two. `title` and `intro` (trusted HTML you write) go at the top.
+ */
+function htmlReport({ runs, comparison = null, title, intro = '' }) {
+  const slim = runs.map(slimRun);
+  const heading = title || `${slim[0].suite}: ${slim.map((r) => r.label).join(' → ')}`;
+  const when = new Date(slim[slim.length - 1].startedAt).toISOString().slice(0, 10);
+  const replayed = slim.every((r) => r.summary.replayed === r.summary.attempts);
+  const lastTwo = slim.slice(-2).map((r) => r.label).join(' → ');
+  const headers = slim.map((r) => `<th>${escapeHtml(r.label)}</th>`).join('') + (comparison ? `<th>Change${slim.length > 2 ? ` (${escapeHtml(lastTwo)})` : ''}</th>` : '');
+  const filters = [['all', 'All cases'], ...(comparison ? [['changed', 'Changed']] : []), ['failing', 'Not passing'], ['forbidden', 'Forbidden']]
+    .map(([k, label], i) => `<button type="button" data-filter="${k}" aria-pressed="${i === 0}">${label}</button>`)
+    .join('');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(heading)} · ai-crashtest</title>
+<style>${CSS}</style>
+</head>
+<body>
+<main>
+<header>
+<h1>${escapeHtml(heading)}</h1>
+<p>ai-crashtest report · ${escapeHtml(when)}${replayed ? ' · every answer replayed from recordings' : ''}</p>
+</header>
+${intro ? `<section class="intro">${intro}</section>` : ''}
+<section class="kpis">${kpis(slim, comparison)}</section>
+<div class="filters" role="toolbar" aria-label="Filter cases">${filters}</div>
+<table>
+<thead><tr><th>Case</th>${headers}</tr></thead>
+<tbody id="cases"></tbody>
+</table>
+<footer>Click a case to see its input, each answer, the tool calls and every check; the address then links to that case. Made with <a href="https://github.com/rbritta/ai-crashtest">ai-crashtest</a>.</footer>
+</main>
+<script type="application/json" id="data">${scriptJson({ runs: slim, comparison })}</script>
+<script>${SCRIPT}</script>
+</body>
+</html>
+`;
+}
+
+module.exports = { htmlReport, escapeHtml };
