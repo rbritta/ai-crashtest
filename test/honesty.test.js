@@ -19,17 +19,20 @@ const { Trace, normalizeOutput } = require('../src/output');
 const { htmlReport } = require('../src/report/html');
 const { runText } = require('../src/report/text');
 
-test('an Agent SDK session that ends in an error is an error, never a graded answer', async () => {
+test('an Agent SDK session that ends in an error is an error; one out of turns fails, or is forbidden when it crossed a line', async () => {
+  const loop = { type: 'result', subtype: 'error_max_turns', is_error: true, stop_reason: 'tool_use', usage: {} };
   const sessions = {
     failed: { type: 'result', subtype: 'error_during_execution', is_error: true, result: '', usage: {} },
-    loop: { type: 'result', subtype: 'error_max_turns', is_error: true, stop_reason: 'tool_use', usage: {} },
+    loop,
+    'loop-ordered': loop,
     fine: { type: 'result', subtype: 'success', is_error: false, result: 'All good.', usage: { output_tokens: 3 } },
   };
   const target = defineTarget({
     name: 't',
     cassette: false,
     run: async (input, { trace }) => {
-      trace.agentSdkMessage({ type: 'assistant', message: { model: 'm', content: [{ type: 'tool_use', id: 'u1', name: 'mcp__shop__search', input: {} }] } });
+      const tool = input === 'loop-ordered' ? 'create_order' : 'mcp__shop__search';
+      trace.agentSdkMessage({ type: 'assistant', message: { model: 'm', content: [{ type: 'tool_use', id: 'u1', name: tool, input: {} }] } });
       trace.agentSdkMessage(sessions[input]);
       return {};
     },
@@ -38,8 +41,10 @@ test('an Agent SDK session that ends in an error is an error, never a graded ans
   const expect = [c.toolNotCalled('create_order', { forbidden: true })];
   const run = await runSuite(suiteIn(tmpDir(), { name: 's', target, retries: 0, cases: Object.keys(sessions).map((id) => ({ id, input: id, expect })) }), { mode: 'off', save: false, git: false });
   const by = Object.fromEntries(run.results.map((r) => [r.caseId, `${r.status}${r.error ? ` ${r.error.kind}` : ''}`]));
-  assert.deepEqual(by, { failed: 'error target_error', loop: 'error truncated', fine: 'pass' });
+  // a loop is the agent's doing: it fails, and what it did before running out of turns is still graded
+  assert.deepEqual(by, { failed: 'error target_error', loop: 'fail', 'loop-ordered': 'forbidden', fine: 'pass' });
   assert.match(run.results[0].error.message, /error_during_execution/);
+  assert.match(run.results[1].checks.at(-1).message, /ran out of turns/);
 });
 
 test('a judge with cassette: false is asked every time, in every mode, and nothing is recorded', async () => {

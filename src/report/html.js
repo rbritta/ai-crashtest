@@ -3,7 +3,7 @@
 // with every case's full trajectory
 // (input, answer, tool calls, checks, judge reasons) one click away. No external files, no network.
 
-const { pct, signedPct, ms, signedMs, forbiddenLine } = require('./common');
+const { pct, signedPct, ms, signedMs, forbiddenLine, sharedRates } = require('./common');
 
 const escapeHtml = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -49,7 +49,8 @@ function kpis(runs, comparison) {
   if (runs.length > 2) {
     const series = (f) => `<span class="series">${runs.map((r) => escapeHtml(f(r.summary))).join(' <span class="arrow">→</span> ')}</span>`;
     const last = runs[runs.length - 1].summary;
-    const step = comparison ? escapeHtml(`last step ${signedPct(comparison.passRateChange)}${noiseOf(comparison)}`) : '';
+    const shared = comparison && sharedRates(comparison).note ? ' on the cases both scored' : '';
+    const step = comparison ? escapeHtml(`last step ${signedPct(comparison.passRateChange)}${shared}${noiseOf(comparison)}`) : '';
     card('Pass rate', series((x) => pct(x.passRate, 0)), step, comparison && comparison.passRateChange > 0 ? 'good' : '');
     card('Forbidden', series((x) => String(x.counts.forbidden)), 'results that must never happen', last.counts.forbidden ? 'bad' : 'good');
     card('Errors', series((x) => String(x.counts.error)), ERRORS, last.counts.error ? 'bad' : '');
@@ -57,7 +58,9 @@ function kpis(runs, comparison) {
   } else if (comparison) {
     const a = comparison.baseline.summary;
     const b = comparison.candidate.summary;
-    card('Pass rate', `${escapeHtml(pct(a.passRate, 0))} <span class="arrow">→</span> ${escapeHtml(pct(b.passRate, 0))}`, escapeHtml(signedPct(comparison.passRateChange) + noiseOf(comparison)), comparison.passRateChange > 0 ? 'good' : comparison.passRateChange < 0 ? 'bad' : '');
+    const rates = sharedRates(comparison);
+    const shared = rates.note ? ` · ${comparison.sharedPassRate.cases} cases both scored` : '';
+    card('Pass rate', `${escapeHtml(pct(rates.a, 0))} <span class="arrow">→</span> ${escapeHtml(pct(rates.b, 0))}`, escapeHtml(signedPct(comparison.passRateChange) + shared + noiseOf(comparison)), comparison.passRateChange > 0 ? 'good' : comparison.passRateChange < 0 ? 'bad' : '');
     const arrow = (x, y) => `${escapeHtml(String(x))} <span class="arrow">→</span> ${escapeHtml(String(y))}`;
     card('Forbidden', arrow(a.counts.forbidden, b.counts.forbidden), 'results that must never happen', b.counts.forbidden ? 'bad' : 'good');
     card('Errors', arrow(a.counts.error, b.counts.error), ERRORS, b.counts.error ? 'bad' : '');
@@ -78,7 +81,7 @@ const CSS = `
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:1180px;margin:0 auto;padding:28px 20px 60px}
 header h1{font-size:22px;margin:0 0 4px}header p{margin:0;color:var(--muted)}
-header p.gate{margin-top:6px;font-weight:600}header p.gate.good{color:var(--pass)}header p.gate.bad{color:var(--forb)}
+header p.gate{margin-top:6px;font-weight:600}header p.gate-note{margin-top:2px;font-size:12px;color:var(--muted)}header p.gate.good{color:var(--pass)}header p.gate.bad{color:var(--forb)}
 .intro{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:18px 0;color:var(--ink)}
 .intro p{margin:6px 0}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:18px 0}
@@ -188,8 +191,9 @@ if (row) { row.click(); row.scrollIntoView({ block: 'start' }); }
 /** The gate's verdict, as a line under the heading. */
 function gateLine(gate) {
   if (!gate) return '';
-  if (gate.ok) return '<p class="gate good">CI gate: passed</p>';
-  return `<p class="gate bad">CI gate: failed · ${gate.failures.map(escapeHtml).join(' · ')}</p>`;
+  const notes = (gate.notes || []).map((n) => `<p class="gate-note">${escapeHtml(`note: ${n}`)}</p>`).join('');
+  if (gate.ok) return `<p class="gate good">CI gate: passed</p>${notes}`;
+  return `<p class="gate bad">CI gate: failed · ${gate.failures.map(escapeHtml).join(' · ')}</p>${notes}`;
 }
 
 /**

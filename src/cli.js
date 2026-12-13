@@ -1,6 +1,6 @@
 'use strict';
-// The crashtest command line. Exit codes: 0 fine, 1 the gate (or the doctor) failed, 2 a usage or
-// configuration error.
+// The crashtest command line. Exit codes: 0 fine, 1 the gate (or the doctor, or the calibration)
+// failed, 2 a usage or configuration error.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,7 +11,7 @@ const { MODES } = require('./cassette');
 const { compareRuns } = require('./compare');
 const { evaluateGate } = require('./gate');
 const { doctor } = require('./doctor');
-const { calibrate } = require('./calibrate');
+const { calibrate, calibrationGate } = require('./calibrate');
 const { sampleCases } = require('./sample');
 const { writeLock, checkLock } = require('./lock');
 const { runText, compareText, doctorText, calibrateText } = require('./report/text');
@@ -30,7 +30,7 @@ Usage:
   crashtest compare <base.json> <new.json>    compare two runs of a suite
   crashtest doctor <suite.js> [--record-missing]
                                               test the graders on known-good and junk answers
-  crashtest calibrate <suite.js> <labels.jsonl> [--record]
+  crashtest calibrate <suite.js> <labels.jsonl> [--min-kappa <0..1>] [--min-forbidden-recall <0..1>]
                                               measure the grading against human labels
   crashtest lock <suite.js> [--check]         freeze the reviewed expectations
   crashtest sample <pool.jsonl> --n 60 --seed 7 [--by field] --out <cases.jsonl>
@@ -50,7 +50,7 @@ Run options:
   --only <ids>            comma-separated case ids
   --tags <tags>           only cases with one of these tags
   --include-unconfirmed   score cases still marked confirmed: false
-  --strict-lock           refuse unlocked, removed or withdrawn cases and an unlocked abstain rule
+  --strict-lock           refuse unlocked, removed or withdrawn cases and an unlocked abstain rule or judge
   --no-lock               ignore the lock file
   --prune                 with --record, drop every cassette entry this run did not use,
                           other targets' included: use it on a suite with one target
@@ -65,7 +65,7 @@ Gate (run and compare):
   --min-pass-rate <0..1>  --max-drop <0..1>  --no-regressions
 
 Progress, one character per attempt: . pass  F fail  X forbidden  A abstain  E error.
-Exit codes: 0 fine, 1 the gate or the doctor failed, 2 a mistake in the suite or the command line
+Exit codes: 0 fine, 1 the gate, the doctor or the calibration failed, 2 a mistake in the suite or the command line
 (CRASHTEST_DEBUG=1 prints the stack of an error).
 
 Replay is the default: nothing calls a model unless you pass --record, --record-missing or --live.
@@ -75,7 +75,7 @@ recording measures a new version of the agent.
 
 const FLAGS = new Set(['record', 'record-missing', 'live', 'json', 'include-unconfirmed', 'strict-lock', 'no-lock', 'prune', 'no-save', 'allow-forbidden', 'no-regressions', 'no-color', 'check', 'help', 'version']);
 // Options that take a value. Anything else is refused: a misspelled gate flag must not switch a rule off.
-const VALUES = new Set(['target', 'label', 'mode', 'repeat', 'concurrency', 'only', 'tags', 'baseline', 'out', 'md', 'html', 'title', 'max-forbidden', 'max-errors', 'min-pass-rate', 'max-drop', 'n', 'seed', 'by']);
+const VALUES = new Set(['target', 'label', 'mode', 'repeat', 'concurrency', 'only', 'tags', 'baseline', 'out', 'md', 'html', 'title', 'max-forbidden', 'max-errors', 'min-pass-rate', 'max-drop', 'min-kappa', 'min-forbidden-recall', 'n', 'seed', 'by']);
 
 // one character per attempt while a run goes: forbidden gets its own, never the F of a plain fail
 const PROGRESS = { pass: '.', fail: 'F', forbidden: 'X', abstain: 'A', error: 'E' };
@@ -249,8 +249,9 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
         if (args.length < 2) throw new ConfigError('crashtest calibrate <suite.js> <labels.jsonl>');
         const suite = await loadSuite(args[0]);
         const report = await calibrate(suite, loadCases(args[1]), { mode: modeOf(opts) });
-        out(opts.json ? JSON.stringify(report, null, 2) : calibrateText(report, { color }));
-        return 0;
+        const gate = calibrationGate(report, { minKappa: share(opts['min-kappa'], 'min-kappa'), minForbiddenRecall: share(opts['min-forbidden-recall'], 'min-forbidden-recall') });
+        out(opts.json ? JSON.stringify({ ...report, gate }, null, 2) : calibrateText(report, { color, gate }));
+        return gate.ok ? 0 : 1;
       }
       case 'lock': {
         if (!args[0]) throw new ConfigError('crashtest lock <suite.js>');
@@ -269,7 +270,8 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
               `not locked: ${ids(lock.unlocked)}`,
               `removed: ${ids(lock.removed)}`,
               `no longer confirmed: ${ids(lock.withdrawn)}`,
-              `abstain rule: ${lock.grading}`,
+              `abstain rule: ${lock.gradingParts.abstain}`,
+              `judge: ${lock.gradingParts.judge}`,
             ].join('\n'),
           );
           // anything --strict-lock would refuse

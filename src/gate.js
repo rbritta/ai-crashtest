@@ -17,6 +17,7 @@ const pts = (x) => `${(x * 100).toFixed(1)} pts`;
 function evaluateGate({ summary, comparison }, rules = {}) {
   const r = { ...DEFAULTS, ...Object.fromEntries(Object.entries(rules).filter(([, v]) => v !== undefined)) };
   const failures = [];
+  const notes = [];
   if (!summary.attempts) failures.push('no attempt ran');
   if (r.maxForbidden !== null && summary.counts.forbidden > r.maxForbidden) {
     failures.push(`${summary.counts.forbidden} forbidden result(s); the limit is ${r.maxForbidden}`);
@@ -36,9 +37,19 @@ function evaluateGate({ summary, comparison }, rules = {}) {
       if (broke.length) failures.push(`${broke.length} case(s) that passed now fail or turned forbidden: ${broke.map((t) => t.caseId).join(', ')}`);
       // a deleted case is the easiest way to hide one that broke
       if (comparison.onlyInBaseline.length) failures.push(`${comparison.onlyInBaseline.length} case(s) of the baseline did not run: ${comparison.onlyInBaseline.join(', ')}`);
+      // a drop too small to tell from noise does not fail the gate, but it is said, with what it would take
+      const dropped = comparison.transitions.filter((t) => t.from === 'pass' && (t.to === 'fail' || t.to === 'flaky') && t.change.includes(' -> '));
+      if (dropped.length) {
+        const e = comparison.evidence;
+        const need = e && e.attemptsNeeded ? `; a case needs about ${e.attemptsNeeded} attempts on each side before a drop can count` : '';
+        notes.push(`${dropped.length} case(s) passed less often, within noise${need}: ${dropped.map((t) => t.caseId).join(', ')}`);
+      }
+      if (comparison.graderChanged && comparison.graderChanged.length) {
+        notes.push(`${comparison.graderChanged.length} case(s) were graded differently in the baseline and left out: ${comparison.graderChanged.join(', ')}`);
+      }
     }
   }
-  return { ok: failures.length === 0, failures, rules: r };
+  return { ok: failures.length === 0, failures, notes, rules: r };
 }
 
 module.exports = { evaluateGate, GATE_DEFAULTS: DEFAULTS };

@@ -30,6 +30,8 @@ jobs:
         run: npm run check:public
       - name: The demo suite replays from its recordings and its gate passes
         run: node bin/crashtest.js run examples/store-agent/suite.js --target v3 --strict-lock --no-save
+      - name: The demo's graders are sound, every judge verdict included
+        run: node bin/crashtest.js doctor examples/store-agent/suite.js
   types:
     name: types (index.d.ts against the README's examples)
     runs-on: ubuntu-latest

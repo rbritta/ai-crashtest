@@ -10,7 +10,7 @@ const { runSuite, gradeOutput, loadRun, ConfigError } = require('./runner');
 const { compareRuns } = require('./compare');
 const { evaluateGate } = require('./gate');
 const { doctor } = require('./doctor');
-const { calibrate } = require('./calibrate');
+const { calibrate, calibrationGate } = require('./calibrate');
 const { sampleCases } = require('./sample');
 const { writeLock, checkLock, caseFingerprint } = require('./lock');
 const { Cassette } = require('./cassette');
@@ -41,6 +41,7 @@ module.exports = {
   evaluateGate,
   doctor,
   calibrate,
+  calibrationGate,
   sampleCases,
   writeLock,
   checkLock,

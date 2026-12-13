@@ -76,7 +76,7 @@ test('comparison reports: full labels, baseline and candidate for equal labels, 
   assert.match(compareText(same), /baseline \(support\) -> candidate \(support\)/);
   assert.match(compareMarkdown(same), /\| \| baseline \(support\) \| candidate \(support\) \| change \|/);
   const fixed = { ...b, results: b.results.map((r) => (r.caseId === 'pipe' ? { ...r, status: 'pass' } : r)) };
-  assert.match(compareText(compareRuns(a, fixed)), /fixed +pipe {2}0\/1 -> 1\/1 passed/);
+  assert.match(compareText(compareRuns(a, fixed)), /fail -> pass +pipe {2}0\/1 -> 1\/1 passed/);
   const fewer = { ...b, results: b.results.filter((r) => r.caseId !== 'pipe') };
   assert.match(compareMarkdown(compareRuns(a, fewer)), /\*\*Not run, but in the baseline:\*\* `pipe`/);
   assert.match(runText(a), /forbidden 0 of 2 attempts; no case has a forbidden check/);

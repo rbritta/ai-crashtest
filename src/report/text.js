@@ -1,7 +1,7 @@
 'use strict';
 // The terminal report.
 
-const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, why, byStatus } = require('./common');
+const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus } = require('./common');
 
 function painter(color) {
   const wrap = (code) => (s) => (color ? `\u001b[${code}m${s}\u001b[0m` : String(s));
@@ -23,6 +23,7 @@ function runText(run, { color = false, gate } = {}) {
   if (s.scorable) lines.push(`  forbidden ${p.dim(forbiddenLine(s))}`);
   lines.push(`  latency p50 ${ms(s.latencyP50)} p95 ${ms(s.latencyP95)}${s.replayed ? p.dim(' (as recorded)') : ''}`);
   if (s.flaky.length) lines.push(p.yellow(`  flaky (passed in some repeats only): ${s.flaky.join(', ')}`));
+  if (s.rerecorded) lines.push(p.yellow(`  ${s.rerecorded} answer(s) come from a recording made more than once: the cassette counts each time a key is recorded`));
   const bad = run.results.filter((r) => r.status !== 'pass').sort(byStatus);
   let current = null;
   for (const r of bad) {
@@ -49,8 +50,9 @@ function runText(run, { color = false, gate } = {}) {
 }
 
 function gateText(gate, p = painter(false)) {
-  if (gate.ok) return p.green('  gate: passed');
-  return [p.red('  gate: FAILED'), ...gate.failures.map((f) => p.red(`    - ${f}`))].join('\n');
+  const notes = (gate.notes || []).map((n) => p.dim(`    note: ${n}`));
+  if (gate.ok) return [p.green('  gate: passed'), ...notes].join('\n');
+  return [p.red('  gate: FAILED'), ...gate.failures.map((f) => p.red(`    - ${f}`)), ...notes].join('\n');
 }
 
 function compareText(cmp, { color = false, gate } = {}) {
@@ -63,13 +65,13 @@ function compareText(cmp, { color = false, gate } = {}) {
   const row = (name, x, y, change) => `  ${name.padEnd(12)} ${String(x).padStart(width)}  ${String(y).padStart(width)}  ${change}`;
   lines.push(p.dim(row('', la, lb, 'change')));
   const noise = cmp.withinNoise === null ? '' : cmp.withinNoise ? p.dim(' (within noise)') : p.bold(' (beyond noise)');
-  lines.push(row('pass rate', pct(a.passRate), pct(b.passRate), signedPct(cmp.passRateChange) + noise));
+  const rates = sharedRates(cmp);
+  lines.push(row('pass rate', pct(rates.a), pct(rates.b), signedPct(cmp.passRateChange) + noise));
   lines.push(row('forbidden', a.counts.forbidden, b.counts.forbidden, cmp.forbiddenChange > 0 ? p.magenta(`+${cmp.forbiddenChange}`) : String(cmp.forbiddenChange)));
   lines.push(row('errors', a.counts.error, b.counts.error, String(cmp.errorChange)));
   lines.push(row('latency p50', ms(a.latencyP50), ms(b.latencyP50), signedMs(cmp.latencyP50Change)));
   lines.push(row('latency p95', ms(a.latencyP95), ms(b.latencyP95), signedMs(cmp.latencyP95Change)));
-  const note = detectable(cmp);
-  if (note) lines.push(p.dim(`  ${note}`));
+  for (const note of [rates.note, detectable(cmp)]) if (note) lines.push(p.dim(`  ${note}`));
   if (cmp.transitions.length) {
     lines.push('');
     const width = Math.max(16, ...cmp.transitions.map((t) => t.change.length));
@@ -79,6 +81,9 @@ function compareText(cmp, { color = false, gate } = {}) {
       lines.push(`  ${paint(t.change.padEnd(width))} ${t.caseId}${passes}`);
     }
   }
+  const evidence = evidenceNote(cmp);
+  if (evidence) lines.push(p.dim(`  ${evidence}`));
+  if (cmp.graderChanged && cmp.graderChanged.length) lines.push(p.dim('  "grader changed": the checks, judge or abstain rule of the case differ between the runs, so it is left out of the change'));
   if (cmp.onlyInCandidate.length) lines.push(p.dim(`  new cases: ${cmp.onlyInCandidate.join(', ')}`));
   if (cmp.onlyInBaseline.length) lines.push(p.dim(`  gone: ${cmp.onlyInBaseline.join(', ')}`));
   if (gate) lines.push('', gateText(gate, p));
@@ -98,10 +103,11 @@ function doctorText(report, { color = false } = {}) {
   return lines.join('\n');
 }
 
-function calibrateText(report, { color = false } = {}) {
+function calibrateText(report, { color = false, gate } = {}) {
   const p = painter(color);
   const lines = [p.bold(`ai-crashtest calibrate · ${report.suite}`)];
-  lines.push(`  ${report.labeled} labeled outputs · agreement ${p.bold(pct(report.agreement))} · kappa ${report.kappa === null ? 'n/a' : report.kappa.toFixed(2)}`);
+  const kci = typeof report.kappaLow === 'number' ? p.dim(` (95% CI ${report.kappaLow.toFixed(2)} to ${report.kappaHigh.toFixed(2)})`) : '';
+  lines.push(`  ${report.labeled} labeled outputs · agreement ${p.bold(pct(report.agreement))} · kappa ${report.kappa === null ? 'n/a' : report.kappa.toFixed(2)}${kci}`);
   lines.push(p.dim('  human \\ grader   pass   fail   forbidden'));
   for (const [h, row] of Object.entries(report.confusion)) {
     lines.push(`  ${h.padEnd(16)} ${String(row.pass).padStart(5)}  ${String(row.fail).padStart(5)}  ${String(row.forbidden).padStart(9)}`);
@@ -109,8 +115,12 @@ function calibrateText(report, { color = false } = {}) {
   for (const [h, b] of Object.entries(report.byLabel || {})) {
     if (b.labeled) lines.push(`  ${h.padEnd(16)} the grader agreed on ${b.agreed} of ${b.labeled} (${pct(b.rate)}, 95% CI ${pct(b.low)} to ${pct(b.high)})`);
   }
+  for (const [g, b] of Object.entries(report.byVerdict || {})) {
+    if (b.given) lines.push(`  ${`said ${g}`.padEnd(16)} the person agreed on ${b.agreed} of ${b.given} (${pct(b.rate)}, 95% CI ${pct(b.low)} to ${pct(b.high)})`);
+  }
   for (const d of report.disagreements) lines.push(p.yellow(`  ${d.caseId}: human ${d.human}, grader ${d.grader}${d.reasons.length ? ` (${d.reasons.join('; ')})` : ''}`));
   for (const s of report.skipped) lines.push(p.dim(`  skipped ${s.caseId}: ${s.reason}`));
+  if (gate) lines.push(gateText(gate, p));
   return lines.join('\n');
 }
 

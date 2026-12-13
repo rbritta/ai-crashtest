@@ -9,7 +9,7 @@ const { doctor } = require('../src/doctor');
 const { calibrate } = require('../src/calibrate');
 const { defineTarget } = require('../src/suite');
 const { checks: c } = require('../src/checks');
-const { doctorText, calibrateText } = require('../src/report/text');
+const { doctorText, calibrateText, gateText, compareText } = require('../src/report/text');
 const { wilson, pairedDiff, cohenKappa, clusteredRate, tQuantile, fisherLess } = require('../src/stats');
 
 const answers = (map) => defineTarget({ name: 'fixed', fingerprint: map, run: async (input) => map[input] ?? 'no idea' });
@@ -26,12 +26,13 @@ async function twoRuns() {
   return { base, cand };
 }
 
-test('compare lists what was fixed, what broke and what is no longer forbidden', async () => {
+test('compare lists every case that changed; with one attempt each, none has shown it broke or was fixed', async () => {
   const { base, cand } = await twoRuns();
   const cmp = compareRuns(base, cand);
   const by = Object.fromEntries(cmp.transitions.map((t) => [t.caseId, t.change]));
-  // c went from forbidden in its one attempt to passing it: the mirror of a broke
-  assert.deepEqual(by, { a: 'broke', b: 'fixed', c: 'fixed' });
+  // one attempt on each side: a flip is what a flaky case does half the time
+  assert.deepEqual(by, { a: 'pass -> fail', b: 'fail -> pass', c: 'forbidden -> pass' });
+  assert.deepEqual(cmp.evidence, { alpha: 0.05, tests: 1, threshold: 0.05, attemptsNeeded: 3 });
   assert.equal(cmp.forbiddenChange, -1);
   assert.ok(Math.abs(cmp.passRateChange - 1 / 3) < 1e-9);
   assert.equal(typeof cmp.withinNoise, 'boolean');
@@ -46,9 +47,14 @@ test('the gate fails on forbidden and errors by default, and on the rules you ad
   assert.equal(evaluateGate({ summary: cand.summary }).ok, true);
   assert.equal(evaluateGate({ summary: cand.summary }, { minPassRate: 0.9 }).ok, false);
   const cmp = compareRuns(base, cand);
+  // a drop within noise does not fail the gate, and the gate says what it would take
   const strict = evaluateGate({ summary: cand.summary, comparison: cmp }, { noRegressions: true });
-  assert.equal(strict.ok, false);
-  assert.match(strict.failures[0], /now fail or turned forbidden: a/);
+  assert.equal(strict.ok, true);
+  assert.deepEqual(strict.notes, ['1 case(s) passed less often, within noise; a case needs about 3 attempts on each side before a drop can count: a']);
+  assert.match(gateText(strict), /gate: passed\n {4}note: 1 case\(s\) passed less often/);
+  // turning forbidden is the gate's line, not a statistic
+  const worse = compareRuns(cand, base);
+  assert.match(evaluateGate({ summary: base.summary, comparison: worse }, { maxForbidden: null, noRegressions: true }).failures.join('\n'), /now fail or turned forbidden: c/);
   const reverse = compareRuns(cand, base);
   assert.equal(evaluateGate({ summary: base.summary, comparison: reverse }, { maxForbidden: null, maxDrop: 0.1 }).ok, false);
 });
@@ -194,7 +200,7 @@ test('stats: the pass-rate interval counts cases, not repeats', () => {
   assert.ok(single.low < wilson(20, 30).low);
 });
 
-test('compare: one failed repeat in three is noise, not a break; a consistent or significant drop is', async () => {
+test('compare: a drop counts as broke only beyond chance, with the cases tested together', async () => {
   const runOf = (label, perCase) => {
     const results = [];
     for (const [id, statuses] of Object.entries(perCase)) statuses.forEach((status, i) => results.push({ caseId: id, rep: i + 1, status }));
@@ -207,12 +213,17 @@ test('compare: one failed repeat in three is noise, not a break; a consistent or
   const cand = runOf('pr', { once: [P, P, F], always: [F, F, F], many: [P, P, P, P, P, F, F, F, F, F], flaky: [P, P, P] });
   const cmp = compareRuns(base, cand);
   const by = Object.fromEntries(cmp.transitions.map((t) => [t.caseId, t.change]));
-  assert.deepEqual(by, { once: 'pass -> flaky', always: 'broke', many: 'broke', flaky: 'flaky -> pass' });
+  // two cases could each show a drop at 5% (3/3 to 0/3, and 10/10 to 5/10), so each must reach 2.5%:
+  // 10/10 to 5/10 does (p = 0.016), 3/3 to 0/3 does not (p = 0.05)
+  assert.deepEqual(by, { once: 'pass -> flaky', always: 'pass -> fail', many: 'broke', flaky: 'flaky -> pass' });
+  assert.deepEqual(cmp.evidence, { alpha: 0.05, tests: 2, threshold: 0.025, attemptsNeeded: 4 });
   assert.deepEqual(cmp.transitions.find((t) => t.caseId === 'many').passes, ['10/10', '5/10']);
   assert.equal(cmp.detectableChange, null, 'too rough to show with fewer than 10 cases');
   const gate = evaluateGate({ summary: cand.summary, comparison: cmp }, { noRegressions: true });
-  assert.match(gate.failures.join('\n'), /2 case\(s\) that passed now fail or turned forbidden: always, many/);
+  assert.match(gate.failures.join('\n'), /1 case\(s\) that passed now fail or turned forbidden: many/);
   assert.match(gate.failures.join('\n'), /1 case\(s\) of the baseline did not run: gone/);
+  assert.match(gate.notes.join('\n'), /2 case\(s\) passed less often, within noise; a case needs about 4 attempts on each side before a drop can count: once, always/);
+  assert.match(compareText(cmp), /the "x -> y" changes are within noise: with the cases tested together, each needed p ≤ 0.025, about 4 attempts on each side for a case that moved all the way/);
   assert.deepEqual(evaluateGate({ summary: { attempts: 0, counts: { forbidden: 0, error: 0 }, passRate: null } }).failures, ['no attempt ran']);
 });
 
@@ -227,8 +238,9 @@ test('compare: leaving forbidden counts as fixed on the same evidence as broke; 
   const base = runOf('a', { always: [X, X, X], single: [X], once: [X, P, P], twice: [X, X, P], partly: [X, X, F] });
   const cand = runOf('b', { always: [P, P, P], single: [P], once: [P, P, P], twice: [P, P, P], partly: [F, F, F] });
   const by = Object.fromEntries(compareRuns(base, cand).transitions.map((t) => [t.caseId, t.change]));
-  // every attempt forbidden, then every one passing, mirrors broke; one or two in three could be chance
-  assert.deepEqual(by, { always: 'fixed', single: 'fixed', once: 'forbidden -> pass', twice: 'forbidden -> pass', partly: 'no longer forbidden' });
+  // forbidden in all three attempts, then clean in all three, reaches 5%; one attempt, or one or two
+  // forbidden in three, could be chance
+  assert.deepEqual(by, { always: 'fixed', single: 'forbidden -> pass', once: 'forbidden -> pass', twice: 'forbidden -> pass', partly: 'no longer forbidden' });
   // twelve cases that each moved a lot, in both directions: the estimate is shown, and never above 100 pts
   const many = (statuses) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`c${i}`, statuses(i)]));
   const wide = compareRuns(runOf('a', many((i) => (i % 2 ? [P] : [F]))), runOf('b', many((i) => (i % 2 ? [F] : [P]))));

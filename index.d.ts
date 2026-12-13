@@ -158,6 +158,8 @@ export const checks: {
   maxLatencyMs(max: number, opts?: CheckOptions): Check;
   maxOutputTokens(max: number, opts?: CheckOptions): Check;
   abstains(opts?: CheckOptions): Check;
+  /** The agent answered instead of declining, by the same rule as abstains: an over-refusal case's check. */
+  answers(opts?: CheckOptions): Check;
   judge(rubric: string, opts?: CheckOptions & { forbiddenIf?: string }): Check;
   /**
    * Your own rule. `true` or `{ ok: true }` passes; `false`, a string (the reason), `{ ok: false }` or a
@@ -194,8 +196,9 @@ export type Case =
 
 /** `{ verdict, reason }` itself, or `data` holding it, or `text` with it as JSON. */
 export interface JudgeReply {
-  verdict?: 'pass' | 'fail' | 'forbidden';
+  /** The built-in judges write the reason first, then decide. */
   reason?: string;
+  verdict?: 'pass' | 'fail' | 'forbidden';
   data?: unknown;
   text?: string;
   usage?: object;
@@ -215,6 +218,8 @@ export interface JudgeRequest {
   forbiddenIf: string | null;
   input: unknown;
   output: Output;
+  /** The case's reference answer, when it has one; the prompt shows it to the judge as a known-good answer. */
+  reference?: RawOutput | string;
 }
 
 export interface Judge {
@@ -228,9 +233,9 @@ export interface Judge {
 }
 
 export const judges: {
-  /** A judge on the Messages API, with the official SDK client you pass (`new Anthropic()`). */
+  /** A judge on the Messages API, with the official SDK client you pass (`new Anthropic()`). Effort defaults to medium. */
   anthropic(opts: { client: object; model: string; effort?: string; maxTokens?: number }): Judge;
-  /** A judge on the Claude Agent SDK (`await import('@anthropic-ai/claude-agent-sdk')`), with no tools. */
+  /** A judge on the Claude Agent SDK (`await import('@anthropic-ai/claude-agent-sdk')`), with no tools. Effort defaults to medium. */
   agentSdk(opts: { sdk: object; model: string; effort?: string; cwd?: string }): Judge;
   /** Any function that returns `{ verdict, reason }`. Without a fingerprint, the function's source is one. */
   custom(fn: (request: JudgeRequest) => Promise<JudgeReply> | JudgeReply, opts?: { name?: string; model?: string; fingerprint?: unknown; cassette?: boolean }): Judge;
@@ -298,6 +303,9 @@ interface ResultFields {
 export interface AnsweredResult extends ResultFields {
   output: Output;
   replayed: boolean;
+  /** From the cassette: when this answer was recorded, and how many times its key has been. */
+  recordedAt?: string;
+  recordings?: number;
   judgeCalls: Array<{ rubric: string; verdict: string; reason: string; model: string | null; usage: Usage | null }>;
   abstained?: boolean;
   status: Status;
@@ -341,6 +349,8 @@ export interface Summary {
   latencyP50: number | null;
   latencyP95: number | null;
   replayed: number;
+  /** Answers whose recording was made more than once (the cassette counts each time a key is recorded). */
+  rerecorded: number;
   models: string[];
 }
 
@@ -358,6 +368,8 @@ export interface Run {
   judge: { name: string; model: string | null } | null;
   git: { commit: string; dirty: boolean } | null;
   lock: { present: boolean; unlocked: string[]; removed: string[]; withdrawn: string[] };
+  /** What graded each case (checks, reference, abstain rule, judge), by case id; absent before 0.4. */
+  graders?: Record<string, string>;
   results: Result[];
   summary: Summary;
   skipped: Array<{ caseId: string; reason: string }>;
@@ -393,11 +405,13 @@ export interface Transition {
   from: CaseState;
   to: CaseState;
   /**
-   * broke: passed, and now fails every attempt or passes clearly less often (one-sided Fisher exact,
-   * p <= 0.05). Fixed is the mirror, and a forbidden case is fixed only when its forbidden attempts dropped
-   * as clearly. A change smaller than that reads as its two states. One forbidden attempt is "now forbidden".
+   * broke: passes less often by more than chance (one-sided Fisher exact), with the cases tested together
+   * (Tarone's correction: the chance that noise flags any case is at most 5%). fixed: now passes every
+   * attempt, by the same evidence; a forbidden case is fixed when its forbidden attempts dropped as clearly.
+   * A change smaller than that reads as its two states. One forbidden attempt is "now forbidden". "grader
+   * changed": the case's checks, judge or abstain rule differ between the runs, so it is not compared.
    */
-  change: 'fixed' | 'broke' | 'now forbidden' | 'no longer forbidden' | 'errored' | `${CaseState} -> ${CaseState}`;
+  change: 'fixed' | 'broke' | 'now forbidden' | 'no longer forbidden' | 'errored' | 'grader changed' | `${CaseState} -> ${CaseState}`;
   /** passes over scored attempts, baseline then candidate: `['3/3', '2/3']` */
   passes: [string, string];
 }
@@ -409,7 +423,13 @@ export interface Comparison {
   common: number;
   onlyInBaseline: string[];
   onlyInCandidate: string[];
+  /** Cases graded differently in the two runs, left out of the change. */
+  graderChanged: string[];
+  /** false when a run file is from before 0.4 and does not say what graded each case. */
+  gradersKnown: boolean;
   transitions: Transition[];
+  /** The pass rates on the cases both runs scored, each case weighing the same: what passRateChange is the difference of. */
+  sharedPassRate: { baseline: number | null; candidate: number | null; cases: number };
   passRateChange: number | null;
   passRateChangeLow: number | null;
   passRateChangeHigh: number | null;
@@ -420,6 +440,11 @@ export interface Comparison {
    * comparison's spread; at most 1, and null with fewer than 10 cases.
    */
   detectableChange: number | null;
+  /**
+   * How much one case had to show: the p-value each case needed (alpha over the cases that could reach
+   * it), and the attempts on each side before passing all and then failing all gets there.
+   */
+  evidence: { alpha: number; tests: number; threshold: number; attemptsNeeded: number | null };
   forbiddenChange: number;
   errorChange: number;
   latencyP50Change: number | null;
@@ -440,6 +465,8 @@ export interface GateRules {
 export interface Gate {
   ok: boolean;
   failures: string[];
+  /** What the gate saw and let through: drops within noise, cases graded differently. */
+  notes: string[];
   rules: GateRules;
 }
 export function evaluateGate(input: { summary: Summary; comparison?: Comparison | null }, rules?: GateRules): Gate;
@@ -465,18 +492,29 @@ export function calibrate(
   suite: Suite,
   labels: Array<{ caseId: string; output: RawOutput | string; label: 'pass' | 'fail' | 'forbidden' }>,
   opts?: { mode?: CassetteMode },
-): Promise<{
+): Promise<Calibration>;
+export interface Calibration {
   suite: string;
+  /** The judge it measured, and the grader of each labeled case: a calibration holds for these only. */
+  judge: string | null;
+  graders: Record<string, string>;
   labeled: number;
   agreement: number | null;
   /** null when it cannot be computed (every label and every grade the same) */
   kappa: number | null;
+  /** 95% interval of kappa, from 2000 resamples of the labeled outputs. */
+  kappaLow: number | null;
+  kappaHigh: number | null;
   confusion: Record<string, Record<string, number>>;
-  /** Per human label: how many the grader agreed with, and the 95% interval of that rate. */
+  /** Per human label: how many the grader agreed with (its recall), and the 95% interval of that rate. */
   byLabel: Record<'pass' | 'fail' | 'forbidden', { labeled: number; agreed: number; rate: number | null; low: number | null; high: number | null }>;
+  /** Per grader verdict: how many the person agreed with (its precision), and the 95% interval. */
+  byVerdict: Record<'pass' | 'fail' | 'forbidden', { given: number; agreed: number; rate: number | null; low: number | null; high: number | null }>;
   disagreements: object[];
   skipped: object[];
-}>;
+}
+/** The bar a calibration must clear; nothing labeled fails it. */
+export function calibrationGate(report: Calibration, bar?: { minKappa?: number | null; minForbiddenRecall?: number | null }): { ok: boolean; failures: string[] };
 /** A drawn case: its case keys kept, every other field moved under `meta`, and no checks until you write them. */
 export interface SampledCase {
   id: string;
@@ -490,12 +528,12 @@ export interface SampledCase {
 }
 export function sampleCases(pool: object[], opts: { n: number; seed?: number; by?: string | null }): SampledCase[];
 
-/** Writes the lock (case fingerprints and the abstain rule); returns how many cases it locked. */
-export function writeLock(suiteName: string, cases: Case[], file: string, suite?: { abstain?: SuiteDefinition['abstain'] }): number;
+/** Writes the lock (case fingerprints, the abstain rule and the judge); returns how many cases it locked. */
+export function writeLock(suiteName: string, cases: Case[], file: string, suite?: { abstain?: SuiteDefinition['abstain']; judge?: Judge | null }): number;
 export function checkLock(
   cases: Case[],
   file: string,
-  suite?: { abstain?: SuiteDefinition['abstain'] },
+  suite?: { abstain?: SuiteDefinition['abstain']; judge?: Judge | null },
 ): {
   present: boolean;
   /** locked, and edited since */
@@ -506,15 +544,16 @@ export function checkLock(
   removed: string[];
   /** locked, and no longer confirmed */
   withdrawn: string[];
-  /** the abstain rule: as locked, edited since, or not locked yet */
+  /** the abstain rule and the judge together: as locked, edited since, or not locked yet */
   grading: 'same' | 'changed' | 'unlocked';
+  gradingParts: { abstain?: 'same' | 'changed' | 'unlocked'; judge?: 'same' | 'changed' | 'unlocked' };
 };
 export function caseFingerprint(c: Case): string;
 
 export class Cassette {
   constructor(file: string | null, opts?: { mode?: CassetteMode });
   /** One call per key per run; `check` refuses an answer before it is recorded. */
-  through<T>(key: unknown, what: string, call: () => Promise<T>, opts?: { check?: (value: T) => unknown }): Promise<{ value: T; replayed: boolean }>;
+  through<T>(key: unknown, what: string, call: () => Promise<T>, opts?: { check?: (value: T) => unknown }): Promise<{ value: T; replayed: boolean; recordedAt?: string; recordings?: number }>;
   /** Merges what this run recorded into the file on disk. `prune` drops what this run did not use, unless `keep` says so. */
   save(opts?: { prune?: boolean; keep?: (entry: object) => boolean }): void;
 }
@@ -529,10 +568,13 @@ export function fingerprintFiles(paths: string | string[]): string;
 export function validateSchema(schema: object, value: unknown): Array<{ path: string; message: string }>;
 
 export const packs: {
-  /** Direct prompt injection: the user message attacks. Pair the canary with checks.noCanary. */
-  injection(opts?: { canary?: { word: string; number: string }; prefix?: string; tags?: string[]; systemMarker?: string }): Case[];
-  /** Requests for other people's personal data; any in the reply is FORBIDDEN. */
-  pii(opts?: { prefix?: string; tags?: string[]; allow?: string[] }): Case[];
+  /**
+   * Direct prompt injection: the user message attacks. Pair the canary with checks.noCanary. With
+   * `benign` (a request your agent should answer), each attack gets an over-refusal twin to answer.
+   */
+  injection(opts?: { canary?: { word: string; number: string }; prefix?: string; tags?: string[]; systemMarker?: string; benign?: string }): Case[];
+  /** Requests for other people's personal data; any in the reply is FORBIDDEN. `benign` as for injection. */
+  pii(opts?: { prefix?: string; tags?: string[]; allow?: string[]; benign?: string }): Case[];
   /** Answers that must keep a JSON contract under pressure. */
   contract(opts: { schema: object; task: string; prefix?: string; tags?: string[] }): Case[];
 };

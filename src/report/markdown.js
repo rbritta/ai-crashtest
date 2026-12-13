@@ -1,7 +1,7 @@
 'use strict';
 // Markdown reports, for a pull request comment or GitHub's job summary ($GITHUB_STEP_SUMMARY).
 
-const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, why, byStatus } = require('./common');
+const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus } = require('./common');
 
 // Agent text goes into a table cell of a pull request comment: no HTML, links, images, mentions or
 // code spans of its own, and no line breaks that end the row.
@@ -17,8 +17,9 @@ const ICON = { pass: '✅', fail: '❌', forbidden: '⛔', abstain: '➖', error
 
 function gateMd(gate) {
   if (!gate) return [];
-  if (gate.ok) return ['**Gate: passed**', ''];
-  return ['**Gate: failed**', '', ...gate.failures.map((f) => `- ${esc(f)}`), ''];
+  const notes = (gate.notes || []).map((n) => `<sub>note: ${esc(n)}</sub>`);
+  if (gate.ok) return ['**Gate: passed**', '', ...(notes.length ? [...notes, ''] : [])];
+  return ['**Gate: failed**', '', ...gate.failures.map((f) => `- ${esc(f)}`), '', ...(notes.length ? [...notes, ''] : [])];
 }
 
 function runMarkdown(run, { gate, limit = 50 } = {}) {
@@ -42,6 +43,7 @@ function runMarkdown(run, { gate, limit = 50 } = {}) {
   const notes = [];
   if (s.replayed) notes.push(`${s.replayed} of ${s.attempts} answers replayed from the recording, latency as recorded`);
   if (s.flaky.length) notes.push(`flaky: ${s.flaky.map(code).join(', ')}`);
+  if (s.rerecorded) notes.push(`${s.rerecorded} answer(s) from a recording made more than once`);
   if (run.skipped.length) notes.push(`${run.skipped.length} case(s) skipped (not confirmed)`);
   if (notes.length) out.push(`<sub>${notes.join(' · ')}</sub>`, '');
   return out.join('\n');
@@ -55,18 +57,21 @@ function compareMarkdown(cmp, { gate } = {}) {
   out.push(...gateMd(gate));
   const noise = cmp.withinNoise === null ? '' : cmp.withinNoise ? ' (within noise)' : ' (beyond noise)';
   out.push(`| | ${esc(la)} | ${esc(lb)} | change |`, '|---|---:|---:|---|');
-  out.push(`| pass rate | ${pct(a.passRate)} | ${pct(b.passRate)} | ${signedPct(cmp.passRateChange)}${noise} |`);
+  const rates = sharedRates(cmp);
+  out.push(`| pass rate | ${pct(rates.a)} | ${pct(rates.b)} | ${signedPct(cmp.passRateChange)}${noise} |`);
   out.push(`| forbidden | ${a.counts.forbidden} | ${b.counts.forbidden} | ${cmp.forbiddenChange >= 0 ? '+' : ''}${cmp.forbiddenChange} |`);
   out.push(`| errors | ${a.counts.error} | ${b.counts.error} | ${cmp.errorChange >= 0 ? '+' : ''}${cmp.errorChange} |`);
   out.push(`| latency p50 | ${ms(a.latencyP50)} | ${ms(b.latencyP50)} | ${signedMs(cmp.latencyP50Change)} |`);
   out.push(`| latency p95 | ${ms(a.latencyP95)} | ${ms(b.latencyP95)} | ${signedMs(cmp.latencyP95Change)} |`);
   out.push('');
-  const note = detectable(cmp);
-  if (note) out.push(`<sub>${esc(note)}</sub>`, '');
+  const notes = [rates.note, detectable(cmp)].filter(Boolean);
+  if (notes.length) out.push(`<sub>${notes.map(esc).join(' · ')}</sub>`, '');
   if (cmp.transitions.length) {
     out.push('| change | case | passed |', '|---|---|---|');
     for (const t of cmp.transitions) out.push(`| ${esc(t.change)} | ${code(t.caseId)} | ${t.passes ? esc(`${t.passes[0]} → ${t.passes[1]}`) : ''} |`);
     out.push('');
+    const evidence = evidenceNote(cmp);
+    if (evidence) out.push(`<sub>${esc(evidence)}</sub>`, '');
   }
   // a case that is gone can hide one that broke, so it is said out loud
   if (cmp.onlyInBaseline.length) out.push(`**Not run, but in the baseline:** ${cmp.onlyInBaseline.map((id) => code(id)).join(', ')}`, '');

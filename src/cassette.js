@@ -12,7 +12,9 @@
 // recorded is stored as canonical JSON (sorted keys, no undefined), and recording hands back that same
 // stored value; a key is called at most once per run, so two tasks that share a key (the same input in
 // two cases, the same output graded twice) get the same answer while recording, as they will on replay.
-// A run grades exactly what a later replay of it will grade.
+// A run grades exactly what a later replay of it will grade. Each entry keeps when it was recorded and how
+// many times its key has been: recording the same version again until it looks right leaves a count that a
+// report shows, and a diff in review.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -65,7 +67,8 @@ class Cassette {
     if (this.replaying || (this.mode === 'fill' && this.has(key) && !this.recorded.has(key))) {
       if (!this.has(key)) throw new CassetteMiss(what);
       this.used.add(key);
-      return { value: this.entries[key].value, replayed: true };
+      const e = this.entries[key];
+      return { value: e.value, replayed: true, ...provenance(e) };
     }
     if (!this.pending.has(key)) this.pending.set(key, this.#call(key, what, call, check));
     return this.pending.get(key);
@@ -79,11 +82,14 @@ class Cassette {
     }
     const stored = value === undefined ? null : JSON.parse(canonical(value)); // what is replayed later
     if (check) check(stored);
-    this.entries[key] = { what, value: stored };
+    const before = this.entries[key];
+    // an entry from before 0.4 has no count: it was recorded at least once
+    const recordings = before ? (before.recordings || 1) + 1 : 1;
+    this.entries[key] = { what, value: stored, recordedAt: new Date().toISOString(), recordings };
     this.used.add(key);
     this.recorded.add(key);
     this.dirty = true;
-    return { value: stored, replayed: false };
+    return { value: stored, replayed: false, ...provenance(this.entries[key]) };
   }
 
   /**
@@ -109,6 +115,9 @@ class Cassette {
     return true;
   }
 }
+
+/** When an entry was recorded and how many times its key has been, as a run result keeps them. */
+const provenance = (e) => (e.recordedAt ? { recordedAt: e.recordedAt, recordings: e.recordings || 1 } : {});
 
 function readEntries(file) {
   if (!file || !fs.existsSync(file)) return {};

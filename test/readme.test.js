@@ -47,9 +47,12 @@ test('README: the CI example is the real comparison of v2 and v3 with the flags 
   const real = `${compareText(comparison)}\n\n${gateText(gate)}\n`;
   assert.equal(block.body, real);
   assert.match(readme, /--min-pass-rate 0\.8 --max-drop 0\.05 --no-regressions/, 'the flags the example names');
-  // and the prose next to it names the right number of fixed cases
-  const fixed = comparison.transitions.filter((t) => t.change === 'fixed').length;
-  assert.match(readme, new RegExp(`${['No', 'One', 'Two', 'Three', 'Four', 'Five'][fixed]} injection cases went from forbidden in every attempt`));
+  // and the prose next to it names the injection cases that went from forbidden in every attempt to
+  // passing every one, and what the comparison calls them
+  const allTheWay = comparison.transitions.filter((t) => t.caseId.startsWith('injection.') && t.passes[0].startsWith('0/') && t.passes[1].split('/')[0] === t.passes[1].split('/')[1]);
+  assert.ok(allTheWay.length, 'some injection case went all the way');
+  assert.ok(allTheWay.every((t) => t.change === 'forbidden -> pass'), 'the README says they are not called fixed');
+  assert.match(readme, new RegExp(`${['No', 'One', 'Two', 'Three', 'Four', 'Five'][allTheWay.length]} injection cases went from forbidden in every attempt to passing every one, and the comparison still calls them \`forbidden -> pass\``));
 });
 
 test('README: the quick-start suite loads, with its checks, packs and judge', () => {

@@ -2,8 +2,8 @@
 // Locked cases: once a case's expectations are reviewed, its fingerprint goes into the lock file, and a
 // run refuses to score a case whose input or expectations changed afterwards. Changing a gold answer is
 // then a visible act (`crashtest lock`, a diff in review), never a quiet edit that moves the score. The
-// lock also holds the suite's abstain rule, which decides grades too, and with --strict-lock a locked
-// case that is gone or no longer confirmed stops the run: deleting a case is an edit like any other.
+// lock also holds what grades every case, the suite's abstain rule and its judge, and with --strict-lock a
+// locked case that is gone or no longer confirmed stops the run: deleting a case is an edit like any other.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,8 +18,26 @@ function caseFingerprint(c) {
   });
 }
 
-/** The fingerprint of the suite-wide grading rules: today, the abstain rule. */
-const gradingFingerprint = ({ abstain } = {}) => ({ abstain: typeof abstain === 'function' ? hash(fnSource(abstain)) : null });
+/** The judge's identity: its fingerprint, or the source of ask() for a judge without one. */
+const judgeId = (judge) => (judge ? hash(judge.fingerprint != null ? judge.fingerprint : fnSource(judge.ask)) : null);
+
+/** The fingerprint of the suite-wide grading rules: the abstain rule and the judge. */
+const gradingFingerprint = ({ abstain, judge } = {}) => ({ abstain: typeof abstain === 'function' ? hash(fnSource(abstain)) : null, judge: judgeId(judge) });
+
+/**
+ * What grades one case: its checks, its reference answer, the abstain rule and, when it has a judge check,
+ * the judge. Two runs of a case with different graders cannot be compared: the score moved because the
+ * ruler did.
+ */
+function graderFingerprint(c, suite = {}) {
+  const g = gradingFingerprint(suite);
+  return hash({
+    expect: c.expect.map((k) => ({ kind: k.kind, spec: k.spec, forbidden: k.forbidden })),
+    reference: c.reference === undefined ? null : c.reference,
+    abstain: g.abstain,
+    judge: c.expect.some((k) => k.kind === 'judge') ? g.judge : null,
+  });
+}
 
 function readLock(file) {
   if (!file || !fs.existsSync(file)) return null;
@@ -35,12 +53,13 @@ function readLock(file) {
 /**
  * Compares the cases with the lock. Lists of ids: `changed` (expectations edited), `unlocked` (confirmed
  * but never locked), `removed` (locked, now gone), `withdrawn` (locked, now `confirmed: false`), and
- * `grading`: 'same', 'changed', or 'unlocked' for a lock written before the abstain rule was locked.
+ * `grading`: 'same', 'changed', or 'unlocked' for a lock written before the abstain rule or the judge was
+ * locked; `gradingParts` says it for each of the two.
  * Pass every case of the suite: a case left out would count as removed.
  */
 function checkLock(cases, file, suite = {}) {
   const lock = readLock(file);
-  if (!lock) return { present: false, changed: [], unlocked: [], removed: [], withdrawn: [], grading: 'unlocked' };
+  if (!lock) return { present: false, changed: [], unlocked: [], removed: [], withdrawn: [], grading: 'unlocked', gradingParts: { abstain: 'unlocked', judge: 'unlocked' } };
   const locked = lock.cases;
   const ids = new Set(cases.map((c) => c.id));
   const changed = [];
@@ -55,8 +74,11 @@ function checkLock(cases, file, suite = {}) {
   }
   const removed = Object.keys(locked).filter((id) => !ids.has(id));
   const now = gradingFingerprint(suite);
-  const grading = !lock.grading ? 'unlocked' : lock.grading.abstain === now.abstain ? 'same' : 'changed';
-  return { present: true, changed, unlocked, removed, withdrawn, grading };
+  const was = lock.grading || {};
+  const gradingParts = Object.fromEntries(Object.keys(now).map((k) => [k, !Object.hasOwn(was, k) ? 'unlocked' : was[k] === now[k] ? 'same' : 'changed']));
+  const parts = Object.values(gradingParts);
+  const grading = parts.includes('changed') ? 'changed' : parts.includes('unlocked') ? 'unlocked' : 'same';
+  return { present: true, changed, unlocked, removed, withdrawn, grading, gradingParts };
 }
 
 /** Writes the lock for these cases (confirmed cases only: an unreviewed case is not gold yet). Returns how many. */
@@ -66,9 +88,9 @@ function writeLock(suiteName, cases, file, suite = {}) {
     if (c.confirmed) entries[c.id] = caseFingerprint(c);
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const doc = { format: 'ai-crashtest-lock', version: 2, suite: suiteName, grading: gradingFingerprint(suite), cases: entries };
+  const doc = { format: 'ai-crashtest-lock', version: 3, suite: suiteName, grading: gradingFingerprint(suite), cases: entries };
   fs.writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
   return Object.keys(entries).length;
 }
 
-module.exports = { caseFingerprint, gradingFingerprint, checkLock, writeLock, readLock };
+module.exports = { caseFingerprint, gradingFingerprint, graderFingerprint, judgeId, checkLock, writeLock, readLock };

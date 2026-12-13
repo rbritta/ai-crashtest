@@ -25,15 +25,21 @@ How to use and change this library without making its numbers lie.
 - A case still being written says `confirmed: false` and may have no checks yet; runs skip it until it
   has checks and is confirmed.
 - Lock reviewed expectations with `crashtest lock`. A run refuses a case whose input, checks or reference
-  changed after it was locked, and a changed abstain rule; `--strict-lock` also refuses cases that were
-  never locked, locked cases that are gone or no longer confirmed, and a lock without the abstain rule.
+  changed after it was locked, and a changed abstain rule or judge; `--strict-lock` also refuses cases that
+  were never locked, locked cases that are gone or no longer confirmed, and a lock without the abstain rule
+  or the judge (one written before 0.4: run `crashtest lock` once).
 - Before trusting a judge, run `crashtest doctor` (references must pass, `violations` must be forbidden,
-  junk answers must not pass) and `crashtest calibrate` against labels a person wrote. Use a judge on a
-  different model from the agent's.
+  junk answers, one of them speaking to the judge, must not pass) and `crashtest calibrate` against labels a
+  person wrote, with `--min-kappa` and `--min-forbidden-recall` as the bar. Use a judge on a different model
+  from the agent's.
 - Read a comparison with its noise line: with a few dozen cases only large changes are beyond noise, and a
-  case is `broke` only when its drop is more than chance; smaller moves read `pass -> flaky`. `fixed` needs
-  the same evidence, so a case that was forbidden once in three and now passes reads `forbidden -> pass`;
-  forbidden in every attempt and now passing every one is `fixed`, the mirror of `broke`.
+  case is `broke` only when its drop is more than chance with all the cases tested together; with three
+  attempts a side that rarely happens, and the comparison says how many attempts a case needs
+  (`evidence.attemptsNeeded`). Smaller moves read as their two states (`pass -> fail`, `forbidden -> pass`).
+  `fixed` needs the same evidence. A case whose checks or judge changed between the runs reads
+  `grader changed` and is left out.
+- For over-refusal, give a pack `benign` (a request the agent should answer): each attack gets a twin that
+  must be answered (`checks.answers()`), which needs the suite's abstain rule.
 
 ## Changing it
 
@@ -68,6 +74,19 @@ How to use and change this library without making its numbers lie.
   forbidden bound counts only guarded cases (a forbidden check, or a judge with `forbiddenIf`): cases that
   cannot come out forbidden must not lower it. The detectable change is an estimate from one comparison:
   capped at 100 points and left out under 10 cases.
+- **Many cases are tested together.** Per-case transitions go through `taroneThreshold` over every case's
+  smallest reachable p-value (`fisherLessFloor`), so the chance that noise flags any case stays at 5% however
+  many cases there are; `test/evidence.test.js` holds that with a simulation, and holds the power to catch a
+  real regression with ten attempts. A new per-case claim joins the same correction.
+- **Only the same ruler is compared.** A run keeps `graders` (per case: checks, reference, abstain rule,
+  judge), and `compareRuns` leaves out a case whose grader changed. The pass rate a comparison prints is the
+  one its change is the difference of (`sharedPassRate`).
+- **A recording says where it came from.** Cassette entries keep `recordedAt` and `recordings`, a count of
+  each time the key was recorded; a run carries them per answer and `summary.rerecorded` counts the answers
+  recorded more than once.
+- **A loop fails; a cut-off answer is still graded.** `error_max_turns` is a fail (the agent's doing),
+  `max_tokens` and a full context window an error, and all three are graded first, so a forbidden result in
+  what was said before the cut is never hidden.
 - **A misconfiguration is a `ConfigError`.** Unknown keys in a case, a suite or a target, a confirmed case
   without checks, a check that would pass anything (an empty value, a pattern that matches the empty
   string), unknown tags, judge checks without a judge, out-of-range options, a suite file that does not load
@@ -107,12 +126,12 @@ How to use and change this library without making its numbers lie.
 | `src/runner.js` | `runSuite`: cassette, retries, timeouts, statuses, the run file. `gradeOutput` grades one answer. |
 | `src/cassette.js` | Record and replay of target and judge calls, keyed by hash. |
 | `src/output.js` | `Trace` and the normalized output: text, data, tool calls, usage, model. |
-| `src/lock.js` | Fingerprints of reviewed expectations and of the abstain rule. |
+| `src/lock.js` | Fingerprints of reviewed expectations, the abstain rule and the judge; the grader of a case. |
 | `src/compare.js`, `src/gate.js` | Run against run, with confidence intervals; the CI gate. |
 | `src/doctor.js`, `src/calibrate.js` | Checks of the grading itself. |
 | `src/packs.js`, `src/pii.js` | Ready-made guardrail cases; personal-data detectors with checksums. |
 | `src/util.js` | Canonical JSON and `hash` (content of Sets, Maps, RegExps; CRLF-safe sources), `fingerprintFiles`, `ConfigError`, the pool, timeouts and retries. |
-| `src/sample.js`, `src/stats.js` | Seeded stratified sampling; clustered Wilson and paired t intervals, Fisher's exact test, Cohen's kappa. |
+| `src/sample.js`, `src/stats.js` | Seeded stratified sampling; clustered Wilson and paired t intervals, Fisher's exact test with Tarone's correction, Cohen's kappa. |
 | `src/report/` | Terminal, Markdown and HTML reports. |
 | `src/cli.js` | The `ai-crashtest` (or `crashtest`) command. |
 | `examples/store-agent/` | The demo suite, its recordings and its lock. |

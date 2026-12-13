@@ -1,17 +1,23 @@
 'use strict';
 // Two runs of the same suite side by side: what got better, what broke, and whether the change in pass
-// rate is larger than the noise. A case "broke" when it passed every attempt before and now fails every
-// attempt, or passes less often by more than chance would explain (Fisher's exact test, one-sided,
-// p <= 0.05); a single failed repeat out of three is reported as "pass -> flaky", which is noise as often
-// as not. The same rule, reversed, decides "fixed" for a case that was flaky, and for a case that was
-// forbidden: forbidden in every attempt and now passing every one, or its forbidden attempts dropped by
-// more than chance would explain; otherwise it shows as "forbidden -> pass". One forbidden attempt makes a case "now forbidden", always:
-// that is the gate's line, not a statistic.
+// rate is larger than the noise.
+//
+// A case "broke" when it passes less often than before by more than chance would explain, and "fixed" when
+// it now passes every attempt and passes more often by more than chance would explain (Fisher's exact test,
+// one-sided). The cases are tested together: a suite of 200 cases run twice by the same agent would
+// otherwise show a few "broke" by luck every time. Tarone's correction keeps the chance that any case is
+// flagged by noise at 5%, and counts only the cases that could have shown a change at all. A case that
+// passed 1 of 1 and now fails 1 of 1 has not shown that it broke: it shows as "pass -> fail", and the
+// comparison says how many attempts a case needs before a change can show. A forbidden case that stops
+// being forbidden counts as "fixed" by the same rule, on its forbidden attempts. One forbidden attempt makes
+// a case "now forbidden", always: that is the gate's line, not a statistic. A case whose checks, judge or
+// abstain rule differ between the runs is not compared: "grader changed".
 
-const { pairedDiff, fisherLess } = require('./stats');
+const { pairedDiff, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow } = require('./stats');
 const { ConfigError } = require('./util');
 
 const ALPHA = 0.05;
+const EPS = 1e-9;
 
 /** Per case: the share of scorable attempts that passed, and the worst thing that happened. */
 function caseView(run) {
@@ -34,35 +40,66 @@ function caseView(run) {
 }
 
 const delta = (a, b) => (typeof a === 'number' && typeof b === 'number' ? b - a : null);
+const mean = (xs) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
+
+/** One-sided test that `hi` (k1 of n1) beats `lo` (k2 of n2), with the smallest p-value its margins allow. */
+const test = (k1, n1, k2, n2) => ({ p: fisherLess(k1, n1, k2, n2), floor: fisherLessFloor(k1 + k2, n1, n2) });
 
 /** Compares a baseline run with a candidate run of the same suite. */
 function compareRuns(baseline, candidate) {
   if (baseline.suite !== candidate.suite) throw new ConfigError(`these runs are of different suites (${baseline.suite}, ${candidate.suite})`);
   const a = caseView(baseline);
   const b = caseView(candidate);
+  const ga = baseline.graders || null;
+  const gb = candidate.graders || null;
   const common = [...a.keys()].filter((id) => b.has(id));
+  const graderChanged = ga && gb ? common.filter((id) => ga[id] && gb[id] && ga[id] !== gb[id]) : [];
+  const regraded = new Set(graderChanged);
+  const compared = common.filter((id) => !regraded.has(id));
+
+  // every case gets a test in each direction; the corrections are set over all of them at once
+  const worse = new Map();
+  const better = new Map();
+  for (const id of compared) {
+    const x = a.get(id);
+    const y = b.get(id);
+    if (!x.scorable || !y.scorable) continue;
+    worse.set(id, test(x.passes, x.scorable, y.passes, y.scorable));
+    // out of forbidden, the evidence is the forbidden attempts going away; otherwise, the passes coming
+    better.set(id, x.forbidden
+      ? test(y.scorable - y.forbiddenCount, y.scorable, x.scorable - x.forbiddenCount, x.scorable)
+      : test(y.passes, y.scorable, x.passes, x.scorable));
+  }
+  const worseCut = taroneThreshold([...worse.values()].map((t) => t.floor), ALPHA);
+  const betterCut = taroneThreshold([...better.values()].map((t) => t.floor), ALPHA);
+  const shown = (tests, cut, id) => tests.has(id) && tests.get(id).p <= cut.threshold + EPS;
+
   const transitions = [];
   const diffs = [];
+  const sharedA = [];
+  const sharedB = [];
   for (const id of common) {
     const x = a.get(id);
     const y = b.get(id);
-    if (x.passShare !== null && y.passShare !== null) diffs.push(y.passShare - x.passShare);
-    const worse = x.scorable && y.scorable ? fisherLess(x.passes, x.scorable, y.passes, y.scorable) : 1;
-    const better = x.scorable && y.scorable ? fisherLess(y.passes, y.scorable, x.passes, x.scorable) : 1;
+    const passes = [`${x.passes}/${x.scorable}`, `${y.passes}/${y.scorable}`];
+    if (regraded.has(id)) {
+      transitions.push({ caseId: id, change: 'grader changed', from: x.state, to: y.state, passes });
+      continue;
+    }
+    if (x.passShare !== null && y.passShare !== null) {
+      diffs.push(y.passShare - x.passShare);
+      sharedA.push(x.passShare);
+      sharedB.push(y.passShare);
+    }
     let change = null;
     if (x.state !== 'forbidden' && y.state === 'forbidden') change = 'now forbidden';
     else if (x.state === 'forbidden' && y.state !== 'forbidden' && y.state !== 'error') {
-      // as much evidence as "broke" needs: all forbidden before and all passing now, or fewer clean
-      // attempts before than after, beyond chance
-      const cleaner = fisherLess(y.scorable - y.forbiddenCount, y.scorable, x.scorable - x.forbiddenCount, x.scorable);
-      const all = x.forbiddenCount === x.scorable;
-      change = y.state !== 'pass' ? 'no longer forbidden' : all || cleaner <= ALPHA + 1e-9 ? 'fixed' : 'forbidden -> pass';
-    }
-    else if (x.state === 'pass' && y.state === 'error') change = 'errored';
-    else if (x.state === 'pass' && (y.state === 'fail' || worse <= ALPHA + 1e-9)) change = 'broke';
-    else if (y.state === 'pass' && (x.state === 'fail' || better <= ALPHA + 1e-9)) change = 'fixed';
+      change = y.state !== 'pass' ? 'no longer forbidden' : shown(better, betterCut, id) ? 'fixed' : 'forbidden -> pass';
+    } else if (x.state === 'pass' && y.state === 'error') change = 'errored';
+    else if (shown(worse, worseCut, id)) change = 'broke';
+    else if (y.state === 'pass' && shown(better, betterCut, id)) change = 'fixed';
     else if (x.state !== y.state) change = `${x.state} -> ${y.state}`;
-    if (change) transitions.push({ caseId: id, change, from: x.state, to: y.state, passes: [`${x.passes}/${x.scorable}`, `${y.passes}/${y.scorable}`] });
+    if (change) transitions.push({ caseId: id, change, from: x.state, to: y.state, passes });
   }
   const effect = pairedDiff(diffs);
   const sa = baseline.summary;
@@ -74,13 +111,21 @@ function compareRuns(baseline, candidate) {
     common: common.length,
     onlyInBaseline: [...a.keys()].filter((id) => !b.has(id)),
     onlyInCandidate: [...b.keys()].filter((id) => !a.has(id)),
+    graderChanged,
+    gradersKnown: !!(ga && gb),
     transitions,
+    // the pass rate on the cases both runs scored, each case weighing the same: the change below is the
+    // difference of these two, so the two can never disagree in sign
+    sharedPassRate: { baseline: mean(sharedA), candidate: mean(sharedB), cases: diffs.length },
     passRateChange: effect.mean,
     passRateChangeLow: effect.low,
     passRateChangeHigh: effect.high,
     withinNoise: effect.low === null ? null : effect.low <= 0 && effect.high >= 0,
     // estimated from this comparison's spread; too rough to show with fewer than 10 cases
     detectableChange: effect.detectable === null || effect.n < 10 ? null : Math.min(1, effect.detectable),
+    // how much a single case had to show: the p-value it needed, and the attempts on each side before
+    // passing all and then failing all could get there
+    evidence: { alpha: ALPHA, tests: worseCut.tests, threshold: worseCut.threshold, attemptsNeeded: attemptsToShow(worseCut.threshold) },
     forbiddenChange: sb.counts.forbidden - sa.counts.forbidden,
     errorChange: sb.counts.error - sa.counts.error,
     latencyP50Change: delta(sa.latencyP50, sb.latencyP50),

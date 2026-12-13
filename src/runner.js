@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process');
 const { Trace, normalizeOutput } = require('./output');
 const { Cassette } = require('./cassette');
 const { resolveCases, targetId } = require('./suite');
-const { checkLock } = require('./lock');
+const { checkLock, graderFingerprint } = require('./lock');
 const { JUDGE_SYSTEM, VERDICT_SCHEMA, judgePrompt, parseVerdict } = require('./judge');
 const { ConfigError, hash, pool, withTimeout, retry, percentile } = require('./util');
 const { clusteredRate } = require('./stats');
@@ -18,6 +18,9 @@ const STATUSES = ['pass', 'fail', 'forbidden', 'abstain', 'error'];
 // Run file format. 2 dropped the cost fields and the token totals of version 1, which still loads: its
 // extra fields are ignored.
 const RUN_VERSION = 2;
+// An answer cut off before it ended: still graded, because a forbidden result is never hidden. Running out
+// of turns is the agent's doing (a loop, or a task it could not finish), so it fails; the other two can be a
+// setting of the run, so they are errors.
 const TRUNCATED = new Set(['max_tokens', 'error_max_turns', 'model_context_window_exceeded']);
 
 function pickTarget(suite, name) {
@@ -93,16 +96,18 @@ async function runSuite(suite, opts = {}) {
   const whole = lockPolicy === 'ignore' ? null : checkLock(allCases, suite.lock, suite);
   const lock = whole
     ? { ...whole, changed: whole.changed.filter((id) => selected.has(id)), unlocked: whole.unlocked.filter((id) => selected.has(id)) }
-    : { present: false, changed: [], unlocked: [], removed: [], withdrawn: [], grading: 'unlocked' };
+    : { present: false, changed: [], unlocked: [], removed: [], withdrawn: [], grading: 'unlocked', gradingParts: {} };
   if (lock.changed.length) throw new ConfigError(`the expectations of ${lock.changed.join(', ')} changed after they were locked; ${accept}`);
-  if (lock.present && lock.grading === 'changed') throw new ConfigError(`the suite's abstain rule changed after it was locked; ${accept}`);
+  const GRADING = { abstain: 'abstain rule', judge: 'judge' };
+  const gradingOf = (state) => Object.entries(lock.gradingParts || {}).filter(([, v]) => v === state).map(([k]) => GRADING[k] || k).join(' and ');
+  if (lock.present && lock.grading === 'changed') throw new ConfigError(`the suite's ${gradingOf('changed')} changed after it was locked; ${accept}`);
   if (lockPolicy === 'strict') {
     const lockName = path.basename(suite.lock);
     if (!lock.present) throw new ConfigError(`--strict-lock: ${lockName} does not exist`);
     if (lock.unlocked.length) throw new ConfigError(`--strict-lock: ${lock.unlocked.join(', ')} are not locked yet; ${accept}`);
     if (lock.removed.length) throw new ConfigError(`--strict-lock: ${lock.removed.join(', ')} are locked but gone from the suite; ${accept}`);
     if (lock.withdrawn.length) throw new ConfigError(`--strict-lock: ${lock.withdrawn.join(', ')} are locked but no longer confirmed; ${accept}`);
-    if (lock.grading === 'unlocked') throw new ConfigError(`--strict-lock: ${lockName} predates locking the abstain rule; run \`crashtest lock\` once to add it`);
+    if (lock.grading === 'unlocked') throw new ConfigError(`--strict-lock: ${lockName} predates locking the ${gradingOf('unlocked')}; run \`crashtest lock\` once to add it`);
   }
 
   const skipped = [];
@@ -147,6 +152,8 @@ async function runSuite(suite, opts = {}) {
     finishedAt: new Date().toISOString(),
     git: opts.git === false ? null : gitInfo(suite.dir),
     lock: { present: lock.present, unlocked: lock.unlocked, removed: lock.removed, withdrawn: lock.withdrawn },
+    // what graded each case, so a comparison can leave out a case whose checks or judge changed
+    graders: Object.fromEntries(scored.map((c) => [c.id, graderFingerprint(c, suite)])),
     skipped,
     results,
   };
@@ -179,7 +186,7 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
     };
     if (useCassette) {
       const r = await cassette.through(key, `${c.id} (rep ${rep}, target ${target.name})`, call);
-      recorded = { ...r.value, replayed: r.replayed };
+      recorded = { ...r.value, replayed: r.replayed, ...(r.recordings ? { recordedAt: r.recordedAt, recordings: r.recordings } : {}) };
     } else {
       recorded = { ...(await call()), replayed: false };
     }
@@ -187,10 +194,17 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
     return { ...base, status: 'error', error: errorRecord(err), checks: [], attempts: err.attempts || 1, latencyMs: null };
   }
 
-  const { output, latencyMs, attempts, replayed } = recorded;
-  const result = { ...base, output, latencyMs, attempts, replayed, checks: [], judgeCalls: [] };
+  const { output, latencyMs, attempts, replayed, recordedAt, recordings } = recorded;
+  const result = { ...base, output, latencyMs, attempts, replayed, ...(recordings ? { recordedAt, recordings } : {}), checks: [], judgeCalls: [] };
   if (output.stopReason && TRUNCATED.has(output.stopReason)) {
-    return { ...result, status: 'error', error: { kind: 'truncated', message: `the answer was cut off (${output.stopReason})` } };
+    const something = output.text.trim() || output.data !== undefined || output.toolCalls.length;
+    const grade = something ? await gradeOutput({ suite, cassette, c, output, latencyMs, rep, retries }) : { checks: [], judgeCalls: [] };
+    if (grade.status === 'forbidden') return { ...result, ...grade };
+    if (output.stopReason === 'error_max_turns') {
+      const turns = { label: 'finishes within its turns', kind: 'turns', ok: false, forbidden: false, message: 'the agent ran out of turns (error_max_turns) before it answered' };
+      return { ...result, ...grade, status: 'fail', checks: [...grade.checks, turns], error: undefined };
+    }
+    return { ...result, ...grade, status: 'error', error: { kind: 'truncated', message: `the answer was cut off (${output.stopReason})` } };
   }
   if (output.targetError) return { ...result, status: 'error', error: { kind: 'target_error', message: String(output.targetError) } };
   const asked = target.fingerprint && typeof target.fingerprint.model === 'string' ? target.fingerprint.model : null;
@@ -223,7 +237,7 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
   graded.abstained = abstained;
   const judgeFn = judge
     ? async ({ rubric, forbiddenIf }) => {
-        const prompt = judgePrompt({ rubric, forbiddenIf, input: c.input, output });
+        const prompt = judgePrompt({ rubric, forbiddenIf, input: c.input, output, reference: c.reference });
         const jkey = hash({ judge: judge.fingerprint, system: JUDGE_SYSTEM, prompt });
         const t0 = performance.now();
         // a judge with cassette: false (no model behind it) is asked every time, in every mode
@@ -235,7 +249,7 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
             }
           : (...args) => cassette.through(...args);
         const { value } = await through(jkey, `judge of ${c.id} (rep ${rep})`, async () => {
-          const r = await retry(() => withTimeout(suite.timeoutMs, (signal) => judge.ask({ system: JUDGE_SYSTEM, prompt, schema: VERDICT_SCHEMA, signal, rubric, forbiddenIf, input: c.input, output })), {
+          const r = await retry(() => withTimeout(suite.timeoutMs, (signal) => judge.ask({ system: JUDGE_SYSTEM, prompt, schema: VERDICT_SCHEMA, signal, rubric, forbiddenIf, input: c.input, output, reference: c.reference })), {
             attempts: retries + 1,
             baseMs: suite.retryDelayMs ?? 1000,
           });
@@ -328,6 +342,8 @@ function summarize(run) {
     latencyP50: percentile(live.map((r) => r.latencyMs), 50),
     latencyP95: percentile(live.map((r) => r.latencyMs), 95),
     replayed: answered.filter((r) => r.replayed).length,
+    // answers whose recording was made more than once: recording until it looks right is not a measurement
+    rerecorded: answered.filter((r) => r.recordings > 1).length,
     models: [...new Set(answered.map((r) => r.output.model).filter(Boolean))],
   };
 }

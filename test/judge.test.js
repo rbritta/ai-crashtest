@@ -72,7 +72,19 @@ test('agentSdkJudge runs isolated and reads the structured result', async () => 
   assert.ok(options.maxTurns >= 2);
   assert.equal(r.usage.outputTokens, 7);
   assert.equal(r.model, 'claude-haiku-5-5');
+  assert.equal(options.effort, 'medium', 'the default effort');
   assert.deepEqual(parseVerdict(r), { verdict: 'fail', reason: 'wrong price' });
+});
+
+test('agentSdkJudge names the model that answered, not the side model the SDK lists first', async () => {
+  const sdk = {
+    query: () => (async function* () {
+      yield { type: 'assistant', message: { model: 'claude-sonnet-5-5', content: [] } };
+      yield { type: 'result', is_error: false, structured_output: { reason: 'r', verdict: 'pass' }, result: '', usage: {}, modelUsage: { 'claude-haiku-5-5': {}, 'claude-sonnet-5-5': {} } };
+    })(),
+  };
+  const r = await judges.agentSdk({ sdk, model: 'claude-sonnet-5-5' }).ask({ system: 's', prompt: 'p', schema: VERDICT_SCHEMA });
+  assert.equal(r.model, 'claude-sonnet-5-5');
 });
 
 test('agentSdkJudge reports a failed session', async () => {

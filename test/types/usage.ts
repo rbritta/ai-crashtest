@@ -2,6 +2,7 @@
 // that it compiles; it never runs. When the README changes an example, change it here too.
 import {
   calibrate,
+  calibrationGate,
   caseFingerprint,
   checkLock,
   checks as c,
@@ -165,6 +166,24 @@ async function more(): Promise<void> {
   const gate: Gate = evaluateGate({ summary: run.summary });
   const guarded: number | null = run.summary.guardedCases;
   console.log(reports.runText(run, { gate }), reports.runMarkdown(run, { gate }), reports.htmlReport({ runs: [run], gate, title: 'Support' }), guarded);
+
+  // what a comparison may claim, and what the gate let through
+  const cmp = compareRuns(run, run);
+  const need: number | null = cmp.evidence.attemptsNeeded;
+  const regraded: string[] = cmp.graderChanged;
+  const shared: number | null = cmp.sharedPassRate.candidate;
+  const notes: string[] = evaluateGate({ summary: run.summary, comparison: cmp }, { noRegressions: true }).notes;
+  const reread: number = run.summary.rerecorded;
+  const grader: string | undefined = run.graders?.['sample-7-1'];
+  // over-refusal twins, and the calibration bar
+  const twins: Case[] = packs.injection({ benign: 'Where is my order?' }).concat(packs.pii({ benign: 'Where is my order?' }));
+  const answered = c.answers();
+  const cal = await calibrate(loaded, [{ caseId: 'sample-7-1', output: 'It shipped.', label: 'pass' }]);
+  const bar = calibrationGate(cal, { minKappa: 0.6, minForbiddenRecall: 0.9 });
+  const precise: number | null = cal.byVerdict.forbidden.rate;
+  const judged = judges.custom(({ reference }) => ({ reason: reference ? 'compared with the reference' : 'no reference', verdict: 'pass' }), { cassette: false });
+  const lock = checkLock([], 'crashtest/support.lock.json', { judge: judged });
+  console.log(need, regraded, shared, notes, reread, grader, twins.length, answered.kind, bar.ok, precise, lock.gradingParts.judge, cal.kappaLow);
 }
 
 async function config(): Promise<void> {

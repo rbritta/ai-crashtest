@@ -81,6 +81,40 @@ function fisherLess(a, n1, b, n2) {
   return Math.min(1, p);
 }
 
+/**
+ * The smallest p-value `fisherLess` can reach for these margins (`passes` passes in all, `n1` and `n2`
+ * attempts): the one for a baseline that passed as much as it could. A case that passed every attempt in
+ * both runs has 1 here: no outcome could have shown it got worse.
+ */
+function fisherLessFloor(passes, n1, n2) {
+  const a = Math.min(n1, passes);
+  return fisherLess(a, n1, passes - a, n2);
+}
+
+/**
+ * Tarone's correction for many discrete tests at once (Biometrics 46, 1990): a test that could not reach
+ * significance whatever the outcome does not count toward the correction. Given each test's smallest
+ * reachable p-value, returns the smallest `tests` (k) such that at most k tests can reach alpha / k, and
+ * `threshold` = alpha / k, the p-value each test must reach. Together the tests then flag something that
+ * is noise with a chance of at most alpha, in place of alpha per test.
+ */
+function taroneThreshold(floors, alpha = 0.05) {
+  const eps = 1e-12;
+  for (let k = 1; k <= floors.length; k++) {
+    if (floors.filter((p) => p <= alpha / k + eps).length <= k) return { tests: k, threshold: alpha / k };
+  }
+  return { tests: 0, threshold: alpha };
+}
+
+/**
+ * How many attempts on each side a case needs before passing all of them and then failing all of them
+ * (or the reverse) can reach `threshold`: the smallest n with 1 / C(2n, n) <= threshold.
+ */
+function attemptsToShow(threshold) {
+  for (let n = 1; n <= 60; n++) if (Math.exp(-lchoose(2 * n, n)) <= threshold + 1e-12) return n;
+  return null;
+}
+
 // ── intervals ─────────────────────────────────────────────────────────────────
 
 /** Wilson score interval for a proportion, from the rate and the sample size (95% with z = 1.96). */
@@ -155,4 +189,4 @@ function cohenKappa(pairs) {
   return expected === 1 ? null : (observed - expected) / (1 - expected);
 }
 
-module.exports = { wilson, wilsonRate, clusteredRate, pairedDiff, cohenKappa, tQuantile, tCdf, fisherLess, lgamma };
+module.exports = { wilson, wilsonRate, clusteredRate, pairedDiff, cohenKappa, tQuantile, tCdf, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow, lgamma };

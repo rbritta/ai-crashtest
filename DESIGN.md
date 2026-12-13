@@ -30,7 +30,7 @@ The question it answers is narrow: *did this change to my agent break something 
 
 - **One turn per case.** Multi-turn conversations need a scripted user; it is on the roadmap.
 - **Claude-first helpers.** A target is any function, but the helpers that read tool calls from a response, and the built-in judges, are for Claude.
-- **Precision on small suites.** Twenty-four cases at three attempts can only tell a change of about 22 points from noise. The tool reports that number instead of hiding it; only more cases make it smaller.
+- **Precision on small suites.** Thirty-four cases at three attempts can only tell a change of about 16 points from noise. The tool reports that number instead of hiding it; only more cases make it smaller.
 - **Thresholds on rates as measured.** `--max-drop` and `--min-pass-rate` compare point estimates, so they are simple to set and predictable. The noise line printed next to them says how far to trust them.
 - **A snapshot, not a monitor.** A replay cannot notice that the provider's model changed behind the same name. Re-record on a schedule, or when the provider announces a change.
 - **One judge sample per answer.** The verdict is asked once and recorded; asking several times and taking the majority is on the roadmap as a judge panel.

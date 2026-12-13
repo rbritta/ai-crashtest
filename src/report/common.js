@@ -41,6 +41,32 @@ function detectable(cmp) {
   return `estimated from this comparison: with ${cmp.common} cases, a change under about ${(cmp.detectableChange * 100).toFixed(0)} pts is hard to tell from noise`;
 }
 
+/**
+ * The two pass rates a comparison is about: those of the cases both runs scored, each case weighing the
+ * same, which is what the change measures. `note` explains them when they differ from the runs' own rates
+ * (some cases ran more attempts than others, errored, or ran in only one of the runs).
+ */
+function sharedRates(cmp) {
+  const s = cmp.sharedPassRate;
+  const a = cmp.baseline.summary.passRate;
+  const b = cmp.candidate.summary.passRate;
+  if (!s || typeof s.baseline !== 'number') return { a, b, note: '' };
+  const differs = [[s.baseline, a], [s.candidate, b]].some(([x, y]) => typeof y !== 'number' || Math.abs(x - y) >= 0.0005);
+  const note = differs ? `pass rate on the ${s.cases} cases both runs scored, each case weighing the same (over all attempts: ${pct(a)} and ${pct(b)})` : '';
+  return { a: s.baseline, b: s.candidate, note };
+}
+
+/** Says how much evidence a single case needed, when some case changed without reaching it. */
+function evidenceNote(cmp) {
+  const e = cmp.evidence;
+  if (!e) return '';
+  const vague = cmp.transitions.filter((t) => t.change.includes(' -> ') && t.from !== 'error' && t.to !== 'error');
+  if (!vague.length) return '';
+  const need = e.attemptsNeeded ? `about ${e.attemptsNeeded} attempts on each side` : 'more attempts';
+  const p = Number(e.threshold.toPrecision(2));
+  return `the "x -> y" changes are within noise: with the cases tested together, each needed p ≤ ${p}, ${need} for a case that moved all the way`;
+}
+
 /** The failing checks of a result, as one line. */
 function why(result) {
   if (result.status === 'error') return `${result.error.kind}: ${result.error.message}`;
@@ -51,4 +77,4 @@ function why(result) {
 const ORDER = { forbidden: 0, error: 1, fail: 2, abstain: 3, pass: 4 };
 const byStatus = (a, b) => ORDER[a.status] - ORDER[b.status] || a.caseId.localeCompare(b.caseId) || a.rep - b.rep;
 
-module.exports = { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, why, byStatus };
+module.exports = { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus };

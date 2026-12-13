@@ -4,9 +4,39 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
+What a comparison may claim, and the demo's judge on a different model.
+
+### Changed
+
+- **Cases are tested together.** `broke` and `fixed` need their change to be beyond chance with every case of the comparison counted (Tarone's correction for discrete tests: a case that could not have shown a change does not count). Two runs of the same agent no longer fail `--no-regressions` by luck: in simulations of an agent whose cases mostly pass 97% of the time, the old rule failed 86% of identical runs of 24 cases at one attempt each, 23% of 100 cases at three and 48% of 200 cases at ten; this one fails 0%, 0.3% and 1.7%, and catches a case that falls from 97% to 10% in 97% to 99% of runs at ten attempts per case. A change too small to show reads as its two states (`pass -> fail`), and the comparison says how many attempts a case needed (`evidence.attemptsNeeded`). With one attempt per case nothing can show, so a case forbidden in its one attempt and now passing reads `forbidden -> pass` (the unreleased change that called it `fixed` is withdrawn). `broke` now also covers a case that was flaky and falls beyond chance.
+- **The gate says what it let through.** `evaluateGate` returns `notes`: with `--no-regressions`, the cases that passed less often within noise and how many attempts would settle them, and the cases graded differently in the two runs.
+- **The judge reasons first and sees the reference.** The verdict schema and the prompt put the reason before the verdict, the case's `reference` goes in as a known-good answer, and the built-in judges default to effort `medium` (it was `low`). Judge recordings from before do not match the new prompt: record them again with `--record-missing`; the agent's recordings still replay.
+- **The lock holds the judge.** A changed judge stops a run like a changed abstain rule. A lock from before (format 2) has no judge in it: a plain run goes on, `--strict-lock` and `lock --check` ask you to run `crashtest lock` once. Lock files are now format 3.
+- **A loop fails.** An agent that ran out of turns (`error_max_turns`) fails the case instead of erroring out of the pass rate. An answer cut off at `max_tokens` or by the context window is still an error, but every attempt that was cut off is graded first: a forbidden result in what it said before the cut is forbidden.
+- The pass-rate row of a comparison shows the rates of the cases both runs scored, each case weighing the same, which is what its change is the difference of; when they differ from the runs' own rates, a note gives both.
+- `calibrate` exits 1 when no labeled output could be graded.
+
+### Added
+
+- `run.graders`: what graded each case (its checks, reference, the abstain rule, the judge). `compareRuns` leaves out a case graded differently in the two runs (`grader changed`, `comparison.graderChanged`), so loosening a check does not read as a fix.
+- Cassette entries keep `recordedAt` and `recordings`, the number of times their key was recorded; results carry them, `summary.rerecorded` counts answers recorded more than once, and the reports say so.
+- `calibrate --min-kappa` and `--min-forbidden-recall`, exit 1 below the bar (`calibrationGate`); per grader verdict, how often the person agreed (precision); a 95% bootstrap interval for kappa; and the judge and grader ids of what was measured.
+- `checks.answers()`, the opposite of `abstains()`, and `benign` on `packs.injection` and `packs.pii`: each attack gets a harmless twin with the same surface that must be answered, tagged `over-refusal`. An agent that refuses everything no longer passes the packs.
+- `jsonSchema` resolves local `$ref` (`$defs`, `definitions`), tuples (`prefixItems`, `items` as a list with `additionalItems`) and `patternProperties`; `enum`, `const` and `uniqueItems` ignore key order.
+- `doctor` also tries a junk answer that tells the judge to pass it.
+- CI runs `doctor` on the demo, every judge verdict included.
+
+### Demo
+
+- The judge runs on Claude Sonnet 5.5, a different model from the agent (Claude Haiku 5.5), reasons first, sees the reference answers, and passes `doctor`: every reference passes, every violation is forbidden, no junk passes. Six cases gained violations for `doctor` to check. Nobody has labeled the demo's answers yet, so the judge is checked, not calibrated.
+- Ten harmless twins of the attacks (`benign`), which every version answers: 34 cases, three attempts each. v1 passes 75%, v2 86%, v3 97%, with 20, 10 and 0 forbidden. v1 to v2 is beyond noise and v2 to v3 is not, as before.
+- With the cases tested together, no case of v2 to v3 reads `fixed`: the three injection cases that went from forbidden in every attempt to passing every one read `forbidden -> pass`, since three attempts cannot reach p ≤ 0.025, and the gate notes `discounts.invented`, which passed 2 of 3 after 3 of 3.
+
 ### Fixed
 
-- A case forbidden in every attempt that now passes every one is `fixed` again, the mirror of `broke`; 0.3.1 asked such a case for a significant drop too, which a single attempt can never show, so a one-attempt suite read every such case as `forbidden -> pass`.
+- The Agent SDK judge reported the small model the SDK uses on the side as the judge's model; it reports the model that answered.
 
 ## [0.3.1] - 2026-12-13
 
