@@ -4,6 +4,10 @@ on:
     tags: ['v*']
 permissions:
   contents: write
+  # a signed build provenance attestation for the tarball (gh attestation verify)
+  id-token: write
+  attestations: write
+  artifact-metadata: write
 concurrency:
   group: release-${{ github.ref }}
 jobs:
@@ -22,6 +26,10 @@ jobs:
       - run: npm run check:public
       - name: Package
         run: npm pack --pack-destination "$RUNNER_TEMP"
+      - name: Provenance of the tarball
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ runner.temp }}/*.tgz
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

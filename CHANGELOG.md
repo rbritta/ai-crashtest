@@ -32,6 +32,7 @@ A review of the library from the outside (first impression, code review, someone
 - `npm run test:types` compiles the README's examples against `index.d.ts`, in CI too, and tests hold the README's demo table and CI example to what a replay gives.
 - The HTML report shows how many attempts passed where a case's attempts differ ("fail · 1/3 passed"); the progress line marks forbidden with `X`.
 - [DESIGN.md](DESIGN.md): the decisions behind the tool, what it gives up, and how it compares with other eval tools.
+- Each release's tarball carries a signed build provenance attestation: `gh attestation verify ai-crashtest-0.3.0.tgz --repo rbritta/ai-crashtest`.
 
 ### Fixed
 

@@ -56,4 +56,4 @@ A pull request needs:
 
 ## Releases
 
-For maintainers: move the `Unreleased` notes into a new dated section of `CHANGELOG.md`, bump `version` in `package.json`, commit, then tag `vX.Y.Z` and push the tag. `release.yml` runs the tests and the guard and creates the GitHub Release with that section as its notes and the `npm pack` tarball attached. Nothing is published to npm.
+For maintainers: move the `Unreleased` notes into a new dated section of `CHANGELOG.md`, bump `version` in `package.json`, commit, then tag `vX.Y.Z` and push the tag. `release.yml` runs the tests and the guard and creates the GitHub Release with that section as its notes and the `npm pack` tarball attached, with a signed build provenance attestation of the tarball. Nothing is published to npm.
