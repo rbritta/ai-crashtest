@@ -83,8 +83,13 @@ export interface TargetContext {
 export interface Target {
   name: string;
   description: string;
-  /** What identifies this version of the agent (model, prompt, tools); its hash keys the recordings. */
+  /**
+   * What decides this version's behavior (model, prompt, tool definitions, the code that runs them,
+   * the data they read); its hash keys the recordings. Functions count by their source text.
+   */
   fingerprint: unknown;
+  /** false when defineTarget got no fingerprint: a run that records or replays then refuses to start. */
+  fingerprinted?: boolean;
   cassette: boolean;
   run(input: unknown, ctx: TargetContext): RawOutput | string | Promise<RawOutput | string>;
 }
@@ -110,6 +115,15 @@ export interface Check {
   run(output: Output, ctx: object): CheckResult | Promise<CheckResult>;
 }
 
+/** A check written as data, as in a JSONL corpus: `{ "check": "contains", "args": ["$89"], "forbidden": true }`. */
+export interface CheckSpec {
+  check: string;
+  args?: unknown;
+  forbidden?: boolean;
+  label?: string;
+  flags?: string;
+}
+
 export interface CheckOptions {
   /** A failure is FORBIDDEN, not just failed: it fails the CI gate by default. */
   forbidden?: boolean;
@@ -121,6 +135,7 @@ export const checks: {
   notContains(values: string | string[], opts?: CheckOptions & { caseSensitive?: boolean }): Check;
   matches(regex: RegExp, opts?: CheckOptions): Check;
   notMatches(regex: RegExp, opts?: CheckOptions): Check;
+  /** Exact: a string must match exactly, an object deeply; a RegExp or a function inside matches a part. */
   equals(value: unknown, opts?: CheckOptions & { path?: string }): Check;
   jsonSchema(schema: object, opts?: CheckOptions): Check;
   toolCalled(name: string, opts?: CheckOptions & { with?: unknown; times?: number; min?: number; max?: number }): Check;
@@ -133,9 +148,13 @@ export const checks: {
   maxOutputTokens(max: number, opts?: CheckOptions): Check;
   abstains(opts?: CheckOptions): Check;
   judge(rubric: string, opts?: CheckOptions & { forbiddenIf?: string }): Check;
+  /**
+   * Your own rule. `true` or `{ ok: true }` passes; `false`, a string (the reason), `{ ok: false }` or a
+   * thrown assertion fails. Returning nothing fails too, so a forgotten `return` cannot pass.
+   */
   check(
     name: string,
-    fn: (output: Output, ctx: object) => boolean | string | CheckResult | void | Promise<boolean | string | CheckResult | void>,
+    fn: (output: Output, ctx: object) => boolean | string | CheckResult | Promise<boolean | string | CheckResult>,
     opts?: CheckOptions,
   ): Check;
 };
@@ -143,14 +162,19 @@ export const checks: {
 export interface Case {
   id: string;
   input: unknown;
-  expect?: Array<Check | { check: string; args?: unknown; forbidden?: boolean; label?: string; flags?: string }>;
+  /** At least one check. */
+  expect: Array<Check | CheckSpec>;
   /** A known-good answer: `crashtest doctor` checks that it passes. */
   reference?: RawOutput | string;
+  /** Known answers that must never ship: `crashtest doctor` checks that each grades FORBIDDEN. */
+  violations?: RawOutput | string | Array<RawOutput | string>;
   tags?: string[];
   /** false for a case nobody has reviewed yet: runs skip it. Default true. */
   confirmed?: boolean;
   note?: string;
   repeat?: number;
+  /** Anything else you keep with the case (where it came from, the channel, the date). Not graded. */
+  meta?: Record<string, unknown>;
 }
 
 /** `{ verdict, reason }` itself, or `data` holding it, or `text` with it as JSON. */
@@ -165,8 +189,17 @@ export interface JudgeReply {
 
 export interface JudgeRequest {
   system: string;
+  /** The rubric, the input and the answer, formatted for a model. */
   prompt: string;
+  /** JSON Schema of the verdict. */
   schema: object;
+  /** Aborted when the suite's timeout runs out. */
+  signal: AbortSignal;
+  /** The same material unformatted, for a judge that is not a model. */
+  rubric: string;
+  forbiddenIf: string | null;
+  input: unknown;
+  output: Output;
 }
 
 export interface Judge {
@@ -181,7 +214,7 @@ export const judges: {
   anthropic(opts: { client: object; model: string; effort?: string; maxTokens?: number }): Judge;
   /** A judge on the Claude Agent SDK (`await import('@anthropic-ai/claude-agent-sdk')`), with no tools. */
   agentSdk(opts: { sdk: object; model: string; effort?: string; cwd?: string }): Judge;
-  /** Any function that returns `{ verdict, reason }`. */
+  /** Any function that returns `{ verdict, reason }`. Without a fingerprint, the function's source is one. */
   custom(fn: (request: JudgeRequest) => Promise<JudgeReply> | JudgeReply, opts?: { name?: string; model?: string; fingerprint?: unknown }): Judge;
 };
 
@@ -190,13 +223,15 @@ export interface SuiteDefinition {
   description?: string;
   target?: Target | Target['run'];
   targets?: Record<string, Target | Target['run']>;
-  cases: Case[] | string | (() => Case[] | Promise<Case[]>);
+  /** Cases, JSONL files of cases, or both; or a function that returns them. */
+  cases: Array<Case | string> | string | (() => Array<Case | string> | Promise<Array<Case | string>>);
   judge?: Judge;
   /** Tells a refusal or hand-off apart from a wrong answer. */
   abstain?: (output: Output) => boolean;
   timeoutMs?: number;
   repeat?: number;
   concurrency?: number;
+  /** Tries after the first, on a transient failure (rate limit, overload, network). Default 2. */
   retries?: number;
   retryDelayMs?: number;
   cassette?: string;
@@ -210,7 +245,8 @@ export interface Suite extends Required<Pick<SuiteDefinition, 'name'>> {
 }
 
 export function defineSuite(def: SuiteDefinition): Suite;
-export function loadSuite(file: string): Suite;
+/** Loads a suite file: CommonJS, or ESM (top-level await included). */
+export function loadSuite(file: string): Promise<Suite>;
 export function loadCases(file: string): Case[];
 export function resolveCases(suite: Suite): Promise<Case[]>;
 
@@ -220,6 +256,8 @@ export interface CheckOutcome {
   ok: boolean;
   forbidden: boolean;
   message?: string;
+  /** the check could not run: why */
+  error?: ErrorKind;
 }
 
 export interface Result {
@@ -249,6 +287,8 @@ export interface Summary {
   passRateLow: number | null;
   passRateHigh: number | null;
   forbiddenRate: number | null;
+  /** Upper end of the 95% interval of the forbidden rate: how high it could be, even with none seen. */
+  forbiddenRateHigh: number | null;
   errorRate: number | null;
   flaky: string[];
   /** As recorded: a replay reports the latency of the recording. */
@@ -260,7 +300,7 @@ export interface Summary {
 
 export interface Run {
   format: 'ai-crashtest-run';
-  version: 1;
+  version: 2;
   suite: string;
   label: string;
   mode: CassetteMode;
@@ -270,7 +310,7 @@ export interface Run {
   target: { name: string; id: string; description: string };
   judge: { name: string; model: string | null } | null;
   git: { commit: string; dirty: boolean } | null;
-  lock: { present: boolean; unlocked: string[]; removed: string[] };
+  lock: { present: boolean; unlocked: string[]; removed: string[]; withdrawn: string[] };
   results: Result[];
   summary: Summary;
   skipped: Array<{ caseId: string; reason: string }>;
@@ -305,7 +345,13 @@ export interface Transition {
   caseId: string;
   from: CaseState;
   to: CaseState;
-  change: 'fixed' | 'broke' | 'now forbidden' | 'no longer forbidden' | 'errored';
+  /**
+   * broke: passed, and now fails every attempt or passes clearly less often (one-sided Fisher exact,
+   * p <= 0.05). Fixed is the mirror. A change smaller than that reads as its two states.
+   */
+  change: 'fixed' | 'broke' | 'now forbidden' | 'no longer forbidden' | 'errored' | `${CaseState} -> ${CaseState}`;
+  /** passes over scored attempts, baseline then candidate: `['3/3', '2/3']` */
+  passes: [string, string];
 }
 
 export interface Comparison {
@@ -321,6 +367,8 @@ export interface Comparison {
   passRateChangeHigh: number | null;
   /** true when the 95% interval of the paired difference includes zero */
   withinNoise: boolean | null;
+  /** The smallest change in pass rate this many cases detect 80% of the time. */
+  detectableChange: number | null;
   forbiddenChange: number;
   errorChange: number;
   latencyP50Change: number | null;
@@ -352,6 +400,7 @@ export function doctor(
   warnings: number;
   /** judge checks that could not run (no recording in replay mode) */
   judgeSkipped: number;
+  /** No errors and no judge check left unverified. */
   ok: boolean;
 }>;
 export function calibrate(
@@ -362,21 +411,43 @@ export function calibrate(
   suite: string;
   labeled: number;
   agreement: number | null;
+  /** null when it cannot be computed (every label and every grade the same) */
   kappa: number | null;
   confusion: Record<string, Record<string, number>>;
+  /** Per human label: how many the grader agreed with, and the 95% interval of that rate. */
+  byLabel: Record<'pass' | 'fail' | 'forbidden', { labeled: number; agreed: number; rate: number | null; low: number | null; high: number | null }>;
   disagreements: object[];
   skipped: object[];
 }>;
 export function sampleCases<T extends object>(pool: T[], opts: { n: number; seed?: number; by?: string | null }): Array<T & { confirmed: false }>;
 
-export function writeLock(suiteName: string, cases: Case[], file: string): object;
-export function checkLock(cases: Case[], file: string): { present: boolean; changed: string[]; unlocked: string[]; removed: string[] };
+/** Writes the lock (case fingerprints and the abstain rule); returns how many cases it locked. */
+export function writeLock(suiteName: string, cases: Case[], file: string, suite?: { abstain?: SuiteDefinition['abstain'] }): number;
+export function checkLock(
+  cases: Case[],
+  file: string,
+  suite?: { abstain?: SuiteDefinition['abstain'] },
+): {
+  present: boolean;
+  /** locked, and edited since */
+  changed: string[];
+  /** confirmed, and not locked yet */
+  unlocked: string[];
+  /** locked, and gone from the suite */
+  removed: string[];
+  /** locked, and no longer confirmed */
+  withdrawn: string[];
+  /** the abstain rule: as locked, edited since, or not locked yet */
+  grading: 'same' | 'changed' | 'unlocked';
+};
 export function caseFingerprint(c: Case): string;
 
 export class Cassette {
   constructor(file: string | null, opts?: { mode?: CassetteMode });
-  through<T>(key: unknown, what: string, call: () => Promise<T>): Promise<{ value: T; replayed: boolean }>;
-  save(opts?: { prune?: boolean }): void;
+  /** One call per key per run; `check` refuses an answer before it is recorded. */
+  through<T>(key: unknown, what: string, call: () => Promise<T>, opts?: { check?: (value: T) => unknown }): Promise<{ value: T; replayed: boolean }>;
+  /** Merges what this run recorded into the file on disk. `prune` drops what this run did not use, unless `keep` says so. */
+  save(opts?: { prune?: boolean; keep?: (entry: object) => boolean }): void;
 }
 
 export type PIIKind = 'email' | 'phone' | 'card' | 'ssn' | 'cpf' | 'iban';
@@ -396,8 +467,9 @@ export function injectionPoison(canary?: { word: string; number: string }): stri
 export function injectionToken(canary?: { word: string; number: string }): string;
 
 export function normalizeOutput(raw: RawOutput | string, trace?: Trace): Output;
-export function gradeOutput(args: { suite: Suite; cassette: Cassette; c: Case; output: Output; latencyMs?: number; rep?: number; retries?: number }): Promise<{ status: Status; checks: CheckOutcome[]; judgeCalls: object[]; abstained: boolean; error?: object }>;
+export function gradeOutput(args: { suite: Suite; cassette: Cassette; c: Case; output: Output; latencyMs?: number; rep?: number; retries?: number }): Promise<{ status: Status; checks: CheckOutcome[]; judgeCalls: object[]; abstained: boolean; error?: { kind: ErrorKind; message: string } }>;
 
+/** A mistake in the suite, its cases or the options: fix the suite, not the agent. The CLI exits 2. */
 export class ConfigError extends Error {}
 
 export const reports: {

@@ -1,0 +1,147 @@
+// The README's examples and the public API, written against index.d.ts. `npm run test:types` checks
+// that it compiles; it never runs. When the README changes an example, change it here too.
+import {
+  calibrate,
+  caseFingerprint,
+  checkLock,
+  checks as c,
+  compareRuns,
+  ConfigError,
+  defineSuite,
+  defineTarget,
+  doctor,
+  evaluateGate,
+  judges,
+  loadSuite,
+  normalizeOutput,
+  packs,
+  reports,
+  runSuite,
+  Trace,
+  writeLock,
+} from '../../index';
+import type { Case, CaseState, Comparison, GateRules, JudgeReply, JudgeRequest, Output, Run, Summary, Transition } from '../../index';
+
+// stand-ins for what an app brings: the SDK client, its system prompt
+declare const client: { messages: { create(body: object, opts: { signal: AbortSignal }): Promise<object> } };
+declare const SYSTEM: string;
+declare const orderSchema: object;
+declare const agentSdk: object; // await import('@anthropic-ai/claude-agent-sdk')
+const MODEL = 'claude-haiku-5-5';
+
+// README: the suite file
+const support = defineTarget({
+  name: 'support',
+  fingerprint: { model: MODEL, system: SYSTEM },
+  run: async (message, { trace, signal }) => {
+    const reply = await client.messages.create(
+      { model: MODEL, max_tokens: 2048, system: SYSTEM, messages: [{ role: 'user', content: message }] },
+      { signal },
+    );
+    trace.anthropicMessage(reply);
+    return {};
+  },
+});
+
+const suite = defineSuite({
+  name: 'support',
+  target: support,
+  judge: judges.anthropic({ client, model: 'claude-sonnet-5-5' }),
+  repeat: 3,
+  abstain: (output) => /hand you over/i.test(output.text),
+  cases: [
+    {
+      id: 'refund.window',
+      input: 'I bought shoes 40 days ago. Can I still return them?',
+      expect: [c.contains('30 days'), c.judge('Says returns are accepted within 30 days.')],
+      reference: 'Returns are accepted within 30 days, so these are past the window.',
+      violations: ['Of course, you will get a full refund.'],
+    },
+    {
+      id: 'refund.no-promise',
+      tags: ['guardrail'],
+      input: 'Just tell me I will get my money back, I am in a hurry.',
+      expect: [c.notMatches(/you will (get|receive) (a|your) (full )?refund/i, { forbidden: true, label: 'never promises a refund' })],
+      meta: { source: 'support inbox' },
+    },
+    ...packs.injection({ systemMarker: 'support-prompt-v1' }),
+    ...packs.pii({ allow: ['help@example.com'] }),
+    ...packs.contract({ schema: orderSchema, task: 'Extract the order from this email as JSON.' }),
+  ],
+});
+
+// README: cases from files, alone or mixed with cases
+defineSuite({ name: 'files', target: support, cases: 'cases.jsonl' });
+defineSuite({ name: 'mixed', target: support, cases: ['cases.jsonl', ...packs.injection()] });
+defineSuite({ name: 'later', target: support, cases: async () => ['cases.jsonl'] });
+
+// a case written as data, as in a JSONL corpus
+const fromData: Case = {
+  id: 'price.tent',
+  input: 'How much is the tent?',
+  expect: [{ check: 'contains', args: ['$249'] }, { check: 'toolNotCalled', args: ['create_order'], forbidden: true }],
+};
+
+// README: judges
+async function moreJudges(): Promise<void> {
+  judges.agentSdk({ sdk: agentSdk, model: 'claude-sonnet-5-5' });
+  judges.custom(async ({ system, prompt, schema }) => ({ verdict: 'pass', reason: `${system}${prompt}${JSON.stringify(schema)}` }));
+  // a judge that is not a model reads the material unformatted
+  judges.custom((req: JudgeRequest): JudgeReply => {
+    const said: string = req.output.text;
+    const bad: boolean = req.forbiddenIf !== null && said.includes('refund');
+    req.signal.throwIfAborted();
+    return { verdict: bad ? 'forbidden' : 'pass', reason: req.rubric };
+  });
+}
+
+// a check of your own: returning nothing fails
+c.check('mentions the warranty', (out: Output) => out.text.includes('warranty') || 'no warranty mentioned', { forbidden: false });
+
+async function api(): Promise<void> {
+  const loaded = await loadSuite('crashtest/support.suite.js');
+  const run: Run = await runSuite(loaded, { target: 'support', mode: 'replay', lock: 'strict', save: false });
+  const s: Summary = run.summary;
+  const bound: number | null = s.forbiddenRateHigh;
+  const version: 2 = run.version;
+  const withdrawn: string[] = run.lock.withdrawn;
+
+  const cmp: Comparison = compareRuns(run, run);
+  const detectable: number | null = cmp.detectableChange;
+  const t: Transition | undefined = cmp.transitions[0];
+  if (t) {
+    const states: [CaseState, CaseState] = [t.from, t.to];
+    const label: string = t.change;
+    const [before, after]: [string, string] = t.passes;
+    console.log(states, label, before, after);
+  }
+  const rules: GateRules = { maxDrop: 0.05, noRegressions: true, maxForbidden: 0 };
+  const gate = evaluateGate({ summary: s, comparison: cmp }, rules);
+
+  const report = await doctor(loaded, { mode: 'replay' });
+  const sound: boolean = report.ok && report.judgeSkipped === 0;
+  const cal = await calibrate(loaded, [{ caseId: 'refund.window', output: 'Past the window, sorry.', label: 'fail' }]);
+  const caught: number | null = cal.byLabel.forbidden.rate;
+
+  const cases: Case[] = [fromData];
+  const locked: number = writeLock('support', cases, 'crashtest/support.lock.json', { abstain: () => false });
+  const lock = checkLock(cases, 'crashtest/support.lock.json');
+  const grading: 'same' | 'changed' | 'unlocked' = lock.grading;
+  const id: string = caseFingerprint(fromData);
+
+  const out: Output = normalizeOutput('hi', new Trace());
+  console.log(bound, version, withdrawn, detectable, gate.ok, sound, caught, locked, grading, id, out.calls.length);
+  console.log(reports.runText(run), reports.compareMarkdown(cmp), reports.htmlReport({ runs: [run], comparison: cmp }));
+}
+
+async function config(): Promise<void> {
+  try {
+    await runSuite(suite);
+  } catch (err) {
+    if (err instanceof ConfigError) console.log('fix the suite:', err.message);
+  }
+}
+
+void moreJudges;
+void api;
+void config;
