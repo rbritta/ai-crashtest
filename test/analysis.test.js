@@ -252,3 +252,33 @@ test('compare: leaving forbidden counts as fixed on the same evidence as broke; 
   const wide = compareRuns(runOf('a', many((i) => (i % 2 ? [P] : [F]))), runOf('b', many((i) => (i % 2 ? [F] : [P]))));
   assert.ok(wide.detectableChange > 0 && wide.detectableChange <= 1, String(wide.detectableChange));
 });
+
+test('compare: the detectable change from the noise alone does not grow with the change', () => {
+  const { detectableFromNoise, tQuantile } = require('../src/stats');
+  const runOf = (label, perCase) => {
+    const results = [];
+    for (const [id, statuses] of Object.entries(perCase)) statuses.forEach((status, i) => results.push({ caseId: id, rep: i + 1, status }));
+    const run = { suite: 's', label, results, skipped: [] };
+    return { ...run, summary: require('../src/runner').summarize(run) };
+  };
+  const [P, F] = ['pass', 'fail'];
+  // twelve cases, each passing five attempts of six in both runs
+  const [hi, lo] = [[P, P, P, P, P, F], [P, F, F, F, F, F]];
+  const flaky = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`c${i}`, hi]));
+  const same = compareRuns(runOf('a', flaky), runOf('b', flaky));
+  // per attempt, five passes of six vary by 1/6 (with n - 1), and so does one of six: a difference of
+  // two cases at six attempts each has a noise of sqrt(1/6 * (1/6 + 1/6))
+  const expected = ((tQuantile(0.975, 11) + tQuantile(0.8, 11)) * Math.sqrt((1 / 6) * (2 / 6))) / Math.sqrt(12);
+  assert.ok(Math.abs(same.detectableFromNoise - expected) < 1e-12, String(same.detectableFromNoise));
+  // half the cases rise from one pass in six to five, half fall as far: the spread of the differences
+  // grows with the change, the noise within each run does not
+  const moved = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`c${i}`, i % 2 ? lo : hi]));
+  const flipped = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`c${i}`, i % 2 ? hi : lo]));
+  const uneven = compareRuns(runOf('a', moved), runOf('b', flipped));
+  assert.ok(Math.abs(uneven.detectableFromNoise - expected) < 1e-12);
+  assert.ok(uneven.detectableChange > uneven.detectableFromNoise, `${uneven.detectableChange} > ${uneven.detectableFromNoise}`);
+  assert.match(require('../src/report/text').compareText(uneven), /a change as uneven over the cases as this one shows as beyond noise 4 times in 5 from about \d+ pts; spread evenly over them, from about \d+ pts/);
+  // cases that never vary within a run have no noise to show; one attempt per case says nothing about it
+  assert.equal(detectableFromNoise(Array(12).fill({ a: 3, n1: 3, b: 0, n2: 3 })), 0);
+  assert.equal(detectableFromNoise(Array(12).fill({ a: 1, n1: 1, b: 0, n2: 1 })), null);
+});

@@ -15,7 +15,7 @@
 // a case "now forbidden", always: that is the gate's line, not a statistic. A case whose checks, judge or
 // abstain rule differ between the runs is not compared: "grader changed".
 
-const { pairedDiff, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow, dropTest } = require('./stats');
+const { pairedDiff, detectableFromNoise, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow, dropTest } = require('./stats');
 const { ConfigError } = require('./util');
 
 const ALPHA = 0.05;
@@ -105,6 +105,7 @@ function compareRuns(baseline, candidate) {
 
   const transitions = [];
   const diffs = [];
+  const counts = [];
   const sharedA = [];
   const sharedB = [];
   for (const id of common) {
@@ -117,6 +118,7 @@ function compareRuns(baseline, candidate) {
     }
     if (x.passShare !== null && y.passShare !== null) {
       diffs.push(y.passShare - x.passShare);
+      counts.push({ a: x.passes, n1: x.scorable, b: y.passes, n2: y.scorable });
       sharedA.push(x.passShare);
       sharedB.push(y.passShare);
     }
@@ -134,6 +136,7 @@ function compareRuns(baseline, candidate) {
   const named = new Set(transitions.filter((t) => t.change === 'broke' || t.change === 'now forbidden').map((t) => t.caseId));
   const rest = named.size ? drops(compared.filter((id) => !named.has(id))) : all;
   const effect = pairedDiff(diffs);
+  const noiseLine = detectableFromNoise(counts);
   const sa = baseline.summary;
   const sb = candidate.summary;
   return {
@@ -153,8 +156,12 @@ function compareRuns(baseline, candidate) {
     passRateChangeLow: effect.low,
     passRateChangeHigh: effect.high,
     withinNoise: withinNoise(effect),
-    // estimated from this comparison's spread; too rough to show with fewer than 10 cases
+    // the smallest change shown beyond noise 80% of the time: as unevenly spread over the cases as this
+    // one (the spread of the per-case differences, which holds how unevenly the real change fell), and
+    // spread evenly (how much the attempts of a case vary within each run, the noise alone). Too rough to
+    // show with fewer than 10 cases; the second is unknown when no case ran twice.
     detectableChange: effect.detectable === null || effect.n < 10 ? null : Math.min(1, effect.detectable),
+    detectableFromNoise: noiseLine === null || counts.length < 10 ? null : Math.min(1, noiseLine),
     // how much a single case had to show: the p-value it needed, and the attempts on each side before
     // passing all and then failing all could get there
     evidence: { alpha: ALPHA, tests: worseCut.tests, threshold: worseCut.threshold, attemptsNeeded: attemptsToShow(worseCut.threshold) },

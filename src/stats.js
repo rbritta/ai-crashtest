@@ -203,7 +203,8 @@ function clusteredRate(groups) {
 /**
  * Mean of paired differences (one per case) with a 95% interval on Student's t. For two runs of the same
  * cases, this is the change in pass rate and whether it is larger than the run-to-run noise. `detectable`
- * is the smallest change these cases would show beyond noise 80% of the time, at this spread.
+ * is the smallest change these cases would show beyond noise 80% of the time at this spread, which holds
+ * how unevenly a real change fell over the cases; detectableFromNoise gives the noise alone.
  */
 function pairedDiff(diffs) {
   const n = diffs.length;
@@ -214,6 +215,29 @@ function pairedDiff(diffs) {
   const se = Math.sqrt(variance / n);
   const t = tQuantile(0.975, n - 1);
   return { mean, low: mean - t * se, high: mean + t * se, detectable: (t + tQuantile(0.8, n - 1)) * se, n };
+}
+
+/**
+ * The smallest change in pass rate, spread evenly over the cases, that a comparison of these cases shows
+ * beyond noise 80% of the time, from the noise alone: how much the attempts of each case vary within each
+ * run (pooled over the cases, with n - 1 for each), not how much the two runs differ, so a large real
+ * change does not make the suite look less precise. Each case is `{ a, n1, b, n2 }`: passes and scored
+ * attempts in the two runs. null with fewer than 2 cases or no case run twice in a run.
+ */
+function detectableFromNoise(cases) {
+  const cs = cases.filter((c) => c.n1 > 0 && c.n2 > 0);
+  const k = cs.length;
+  if (k < 2) return null;
+  let ss = 0;
+  let df = 0;
+  for (const c of cs) {
+    ss += c.a * (1 - c.a / c.n1) + c.b * (1 - c.b / c.n2);
+    df += c.n1 - 1 + c.n2 - 1;
+  }
+  if (!df) return null;
+  const perAttempt = ss / df;
+  const noise = Math.sqrt(cs.reduce((s, c) => s + perAttempt * (1 / c.n1 + 1 / c.n2), 0) / k);
+  return ((tQuantile(0.975, k - 1) + tQuantile(0.8, k - 1)) * noise) / Math.sqrt(k);
 }
 
 /** Cohen's kappa for two raters over the same items (labels compared with ===). */
@@ -232,4 +256,4 @@ function cohenKappa(pairs) {
   return expected === 1 ? null : (observed - expected) / (1 - expected);
 }
 
-module.exports = { wilson, wilsonRate, clusteredRate, pairedDiff, cohenKappa, tQuantile, tCdf, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow, dropTest, lgamma };
+module.exports = { wilson, wilsonRate, clusteredRate, pairedDiff, detectableFromNoise, cohenKappa, tQuantile, tCdf, fisherLess, fisherLessFloor, taroneThreshold, attemptsToShow, dropTest, lgamma };

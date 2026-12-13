@@ -471,10 +471,16 @@ export interface Comparison {
   /** true when the 95% interval of the paired difference includes zero */
   withinNoise: boolean | null;
   /**
-   * The smallest change in pass rate these cases tell from noise 80% of the time, estimated from this
-   * comparison's spread; at most 1, and null with fewer than 10 cases.
+   * The smallest change in pass rate these cases tell from noise 80% of the time, for a change as unevenly
+   * spread over the cases as this one (from the spread of the per-case differences); at most 1, and null
+   * with fewer than 10 cases.
    */
   detectableChange: number | null;
+  /**
+   * The same for a change spread evenly over the cases, from the noise alone: how much the attempts of a
+   * case vary within each run. null with fewer than 10 cases, or when no case ran twice.
+   */
+  detectableFromNoise: number | null;
   /**
    * How much one case had to show: the p-value each case needed (alpha over the cases that could reach
    * it), and the attempts on each side before passing all and then failing all gets there.

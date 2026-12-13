@@ -51,7 +51,9 @@ function labels(cmp) {
 /** How large a change these cases can tell from noise (80% of the time), estimated from this comparison, as a note. */
 function detectable(cmp) {
   if (typeof cmp.detectableChange !== 'number' || !(cmp.detectableChange > 0)) return '';
-  return `estimated from this comparison: with ${cmp.common} cases, a change of about ${(cmp.detectableChange * 100).toFixed(0)} pts shows as beyond noise 4 times in 5, a smaller one less often`;
+  const pts = (x) => `${(x * 100).toFixed(0)} pts`;
+  const even = typeof cmp.detectableFromNoise === 'number' && cmp.detectableFromNoise > 0 ? `; spread evenly over them, from about ${pts(cmp.detectableFromNoise)}` : '';
+  return `estimated from this comparison: with ${cmp.common} cases, a change as uneven over the cases as this one shows as beyond noise 4 times in 5 from about ${pts(cmp.detectableChange)}${even}; a smaller one, less often`;
 }
 
 /**

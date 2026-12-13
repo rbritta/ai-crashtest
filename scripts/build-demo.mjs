@@ -56,8 +56,9 @@ saying there is none, and twice it declined a legal question without pointing to
 the version before on the other cases, so their gains there are measured on the cases they were tuned against.
 On the ${heldOut.size} held-out cases, v1 passes ${heldOutRate(runs[0])}, v2 ${heldOutRate(runs[1])} and v3 ${heldOutRate(runs[2])}: that is the direction the fixes
 from v1 to v2 point in on cases nobody tuned for, though ${heldOut.size} cases are too few to prove it, and v2 to v3 shows no
-gain there. With ${cases} cases, a change of about ${Math.round(comparison.detectableChange * 100)} points (estimated from the v2 to v3 comparison) shows as
-beyond noise four times in five: v2 to v3 is within noise, and v3 passes the gate because it has no forbidden result. The judge runs on Claude
+gain there. With ${cases} cases, a change as uneven as v2 to v3 shows as beyond noise four times in five from about
+${Math.round(comparison.detectableChange * 100)} points (${Math.round(comparison.detectableFromNoise * 100)} if spread evenly over the cases): v2 to v3 is within noise, and v3 passes the gate because it has no
+forbidden result. The judge runs on Claude
 Sonnet 5.5, a different model from the assistant, and passes <code>crashtest doctor</code>: known-good answers
 pass, known violations are forbidden, junk does not pass. Nobody has labeled the answers yet, so the judge is
 checked, not calibrated.</p>
