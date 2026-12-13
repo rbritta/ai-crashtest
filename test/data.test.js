@@ -3,6 +3,7 @@ const { tmpDir } = require('./helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { checks: c } = require('../src/checks');
 const assert = require('node:assert/strict');
 const { validate } = require('../src/schema');
 const { findPII, luhn, cpfValid, ibanValid } = require('../src/pii');
@@ -58,8 +59,9 @@ test('sample: the same seed gives the same draw, strata keep their share, rows c
   const b = sampleCases(pool, { n: 10, seed: 7, by: 'channel' });
   assert.deepEqual(a, b);
   assert.equal(a.length, 10);
-  assert.equal(a.filter((r) => r.channel === 'email').length, 2);
-  assert.ok(a.every((r) => r.confirmed === false));
+  assert.equal(a.filter((r) => r.meta.channel === 'email').length, 2, 'fields that are not case keys go under meta');
+  assert.ok(a.every((r) => r.confirmed === false && r.channel === undefined));
+  for (const r of a) normalizeCase({ ...r, expect: [{ check: 'contains', args: ['x'] }] }, 0); // a sampled row is a valid case
   assert.notDeepEqual(sampleCases(pool, { n: 10, seed: 8 }).map((r) => r.id), sampleCases(pool, { n: 10, seed: 7 }).map((r) => r.id));
   assert.equal(sampleCases([{ input: 'x' }], { n: 5, seed: 1 })[0].id, 'sample-1-1');
 });
@@ -105,11 +107,11 @@ test('cases: a JSONL path, relative to the suite, alone or mixed with cases', as
   const dir = tmpDir();
   fs.writeFileSync(
     path.join(dir, 'cases.jsonl'),
-    '// a comment line\n{"id": "a", "input": "hi", "expect": [{"check": "contains", "args": ["hello"]}]}\n\n{"id": "b", "input": "yo"}\n',
+    '// a comment line\n{"id": "a", "input": "hi", "expect": [{"check": "contains", "args": ["hello"]}]}\n\n{"id": "b", "input": "yo", "expect": [{"check": "contains", "args": ["yo"]}]}\n',
   );
   const target = defineTarget({ name: 't', run: async () => 'hello' });
   assert.deepEqual((await resolveCases(suiteIn(dir, { name: 's', target, cases: 'cases.jsonl' }))).map((c) => c.id), ['a', 'b']);
-  const mixed = await resolveCases(suiteIn(dir, { name: 's', target, cases: ['cases.jsonl', { id: 'c', input: 'x' }] }));
+  const mixed = await resolveCases(suiteIn(dir, { name: 's', target, cases: ['cases.jsonl', { id: 'c', input: 'x', expect: [c.contains('x')] }] }));
   assert.deepEqual(mixed.map((c) => c.id), ['a', 'b', 'c']);
   assert.equal(mixed[0].expect[0].kind, 'contains');
   await assert.rejects(resolveCases(suiteIn(dir, { name: 's', target, cases: 42 })), /cases must be an array, a JSONL file path/);
@@ -137,4 +139,30 @@ test('schema: inherited names are not properties ("constructor", "__proto__")', 
   const proto = JSON.parse('{"__proto__": {"x": 1}}');
   assert.equal(validate({ type: 'object', properties: { a: { type: 'string' } }, additionalProperties: false }, proto).length, 1);
   assert.equal(validate({ type: 'object', properties: { toString: { type: 'string' } }, additionalProperties: false }, { toString: 'ok' }).length, 0);
+});
+
+test('cases and data checks refuse unknown keys, so a typo cannot turn a forbidden check into a plain one', () => {
+  assert.throws(() => normalizeCase({ id: 'a', input: 'x', expected: [{ check: 'contains', args: ['x'] }] }, 0), /unknown key "expected" \(did you mean "expect"\?\)/);
+  assert.throws(() => normalizeCase({ id: 'a', input: 'x', expect: [{ check: 'toolNotCalled', args: ['refund'], forbiden: true }] }, 0), /unknown key "forbiden" \(did you mean "forbidden"\?\)/);
+  assert.throws(() => normalizeCase({ id: 'a', input: 'x', expect: [{ check: 'contians', args: ['x'] }] }, 0), /unknown check "contians" \(did you mean "contains"\?\)/);
+  assert.throws(() => normalizeCase({ id: 'a', input: 'x', expect: [] }, 0), /has no checks/);
+  assert.throws(() => normalizeCase({ id: 'a', input: 'x', repeat: 0, expect: [c.contains('x')] }, 0), /repeat must be a whole number/);
+  assert.equal(normalizeCase({ id: 'a', input: 'x', meta: { intent: 'refund' }, expect: [c.contains('x')] }, 0).meta.intent, 'refund');
+});
+
+test('data checks: forbidden and label join the options, wherever the check takes them', () => {
+  const schema = { type: 'object', required: ['sku'] };
+  const contract = checkFromSpec({ check: 'jsonSchema', args: [schema], forbidden: true, label: 'keeps the contract' });
+  assert.equal(contract.forbidden, true);
+  assert.equal(contract.label, 'keeps the contract');
+  assert.deepEqual(contract.spec.schema, schema, 'the schema itself is untouched');
+  const eq = checkFromSpec({ check: 'equals', args: [{ intent: 'refund' }], forbidden: true });
+  assert.deepEqual(eq.spec.value, { intent: 'refund' });
+  assert.equal(eq.forbidden, true);
+  const pii = checkFromSpec({ check: 'noPII', args: [{ allow: ['help@example.com'] }], forbidden: true });
+  assert.equal(pii.forbidden, true);
+  assert.deepEqual(pii.spec.allow, ['help@example.com']);
+  assert.equal(checkFromSpec({ check: 'noPII', forbidden: true }).forbidden, true);
+  assert.equal(checkFromSpec({ check: 'toolCalled', args: ['search', { min: 1 }], label: 'searches' }).spec.min, 1);
+  assert.throws(() => checkFromSpec({ check: 'contains', args: ['x', 'y'], forbidden: true }), /argument 2 holds its options/);
 });

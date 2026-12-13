@@ -5,7 +5,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadSuite, loadCases, resolveCases } = require('./suite');
-const { runSuite, loadRun, ConfigError } = require('./runner');
+const { runSuite, loadRun } = require('./runner');
+const { ConfigError } = require('./util');
 const { compareRuns } = require('./compare');
 const { evaluateGate } = require('./gate');
 const { doctor } = require('./doctor');
@@ -38,13 +39,14 @@ Run options:
   --record                call the model and save its answers in the cassette
   --record-missing        replay what is recorded; call the model only for what is missing
   --live                  call the model and save nothing
-  --mode <m>              replay (default) | record | fill | live | off
+  --mode <m>              replay (default) | record | fill | live | off (off: the target is
+                          called directly, with no cassette; a judge answers from the cassette)
   --repeat <n>            attempts per case, to see variance
   --concurrency <n>       cases at a time
   --only <ids>            comma-separated case ids
   --tags <tags>           only cases with one of these tags
   --include-unconfirmed   score cases still marked confirmed: false
-  --strict-lock           refuse cases that are not locked
+  --strict-lock           refuse unlocked, removed or withdrawn cases and an unlocked abstain rule
   --no-lock               ignore the lock file
   --prune                 with --record, drop every cassette entry this run did not use,
                           other targets' included: use it on a suite with one target
@@ -58,6 +60,7 @@ Gate (run and compare):
   --allow-forbidden  --max-forbidden <n>  --max-errors <n>
   --min-pass-rate <0..1>  --max-drop <0..1>  --no-regressions
 
+Progress, one character per attempt: . pass  F fail  X forbidden  A abstain  E error.
 Replay is the default: nothing calls a model unless you pass --record, --record-missing or --live.
 A replay grades the recorded answers again, so it gives the same result every time; only a new
 recording measures a new version of the agent.
@@ -66,6 +69,9 @@ recording measures a new version of the agent.
 const FLAGS = new Set(['record', 'record-missing', 'live', 'json', 'include-unconfirmed', 'strict-lock', 'no-lock', 'prune', 'no-save', 'allow-forbidden', 'no-regressions', 'no-color', 'check', 'help', 'version']);
 // Options that take a value. Anything else is refused: a misspelled gate flag must not switch a rule off.
 const VALUES = new Set(['target', 'label', 'mode', 'repeat', 'concurrency', 'only', 'tags', 'baseline', 'out', 'md', 'html', 'title', 'max-forbidden', 'max-errors', 'min-pass-rate', 'max-drop', 'n', 'seed', 'by']);
+
+// one character per attempt while a run goes: forbidden gets its own, never the F of a plain fail
+const PROGRESS = { pass: '.', fail: 'F', forbidden: 'X', abstain: 'A', error: 'E' };
 
 function parseArgs(argv) {
   const positional = [];
@@ -94,14 +100,26 @@ const num = (v, name) => {
   if (!Number.isFinite(n)) throw new ConfigError(`--${name} must be a number`);
   return n;
 };
+/** A whole number of at least `min`: counts and limits. */
+const whole = (v, name, min = 0) => {
+  const n = num(v, name);
+  if (n !== undefined && (!Number.isInteger(n) || n < min)) throw new ConfigError(`--${name} must be a whole number of at least ${min} (got ${v})`);
+  return n;
+};
+/** A share between 0 and 1: --max-drop 5 means five points only to a person, so it is refused. */
+const share = (v, name) => {
+  const n = num(v, name);
+  if (n !== undefined && (n < 0 || n > 1)) throw new ConfigError(`--${name} is a share between 0 and 1 (0.05 is five points), got ${v}`);
+  return n;
+};
 const csv = (v) => (v ? String(v).split(',').map((s) => s.trim()).filter(Boolean) : undefined);
 
 function gateRules(o) {
   return {
-    maxForbidden: o['allow-forbidden'] ? null : num(o['max-forbidden'], 'max-forbidden'),
-    maxErrors: num(o['max-errors'], 'max-errors'),
-    minPassRate: num(o['min-pass-rate'], 'min-pass-rate'),
-    maxDrop: num(o['max-drop'], 'max-drop'),
+    maxForbidden: o['allow-forbidden'] ? null : whole(o['max-forbidden'], 'max-forbidden'),
+    maxErrors: whole(o['max-errors'], 'max-errors'),
+    minPassRate: share(o['min-pass-rate'], 'min-pass-rate'),
+    maxDrop: share(o['max-drop'], 'max-drop'),
     noRegressions: o['no-regressions'] || undefined,
   };
 }
@@ -152,15 +170,15 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
           target: opts.target,
           label: opts.label,
           mode: modeOf(opts),
-          repeat: num(opts.repeat, 'repeat'),
-          concurrency: num(opts.concurrency, 'concurrency'),
+          repeat: whole(opts.repeat, 'repeat', 1),
+          concurrency: whole(opts.concurrency, 'concurrency', 1),
           only: csv(opts.only),
           tags: csv(opts.tags),
           includeUnconfirmed: !!opts['include-unconfirmed'],
           lock: opts['no-lock'] ? 'ignore' : opts['strict-lock'] ? 'strict' : 'check',
           prune: !!opts.prune,
           save: !opts['no-save'],
-          onResult: opts.json || !stderr.isTTY ? null : (r) => stderr.write(r.status === 'pass' ? '.' : r.status[0].toUpperCase()),
+          onResult: opts.json || !stderr.isTTY ? null : (r) => stderr.write(PROGRESS[r.status]),
         });
         if (!opts.json && stderr.isTTY) stderr.write('\n');
         const comparison = opts.baseline ? compareRuns(loadRun(opts.baseline), run) : null;
@@ -234,7 +252,7 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
       }
       case 'sample': {
         if (!args[0] || !opts.out) throw new ConfigError('crashtest sample <pool.jsonl> --n <count> --seed <number> --out <cases.jsonl>');
-        const rows = sampleCases(loadCases(args[0]), { n: num(opts.n, 'n'), seed: num(opts.seed, 'seed') ?? 1, by: opts.by || null });
+        const rows = sampleCases(loadCases(args[0]), { n: whole(opts.n, 'n', 1), seed: whole(opts.seed, 'seed') ?? 1, by: opts.by || null });
         write(opts.out, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
         out(`wrote ${rows.length} unconfirmed case(s) to ${opts.out}; review each, then set confirmed: true`);
         return 0;

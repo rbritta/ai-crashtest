@@ -11,7 +11,7 @@ const { Cassette } = require('./cassette');
 const { resolveCases, targetId } = require('./suite');
 const { checkLock } = require('./lock');
 const { JUDGE_SYSTEM, VERDICT_SCHEMA, judgePrompt, parseVerdict } = require('./judge');
-const { hash, pool, withTimeout, retry, percentile } = require('./util');
+const { ConfigError, hash, pool, withTimeout, retry, percentile } = require('./util');
 const { wilson } = require('./stats');
 
 const STATUSES = ['pass', 'fail', 'forbidden', 'abstain', 'error'];
@@ -19,14 +19,6 @@ const STATUSES = ['pass', 'fail', 'forbidden', 'abstain', 'error'];
 // extra fields are ignored.
 const RUN_VERSION = 2;
 const TRUNCATED = new Set(['max_tokens', 'error_max_turns', 'model_context_window_exceeded']);
-
-class ConfigError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'ConfigError';
-    this.kind = 'config';
-  }
-}
 
 function pickTarget(suite, name) {
   const names = Object.keys(suite.targets);
@@ -48,6 +40,13 @@ function gitInfo(dir) {
   }
 }
 
+/** A whole number of at least 1, for repeat and concurrency. */
+function count(value, name) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new ConfigError(`${name} must be a whole number of at least 1 (got ${JSON.stringify(value)})`);
+  return n;
+}
+
 function errorRecord(err) {
   return { kind: err.kind || (err.name === 'TimeoutError' ? 'timeout' : 'target_error'), message: String(err.message || err) };
 }
@@ -61,6 +60,9 @@ function errorRecord(err) {
 async function runSuite(suite, opts = {}) {
   const target = pickTarget(suite, opts.target);
   const mode = opts.mode || 'replay';
+  if (opts.prune && ((opts.only && opts.only.length) || (opts.tags && opts.tags.length))) {
+    throw new ConfigError('--prune drops every recording this run does not use: run it on the whole suite, without --only or --tags');
+  }
   if (target.cassette !== false && ['replay', 'record', 'fill'].includes(mode) && target.fingerprinted === false) {
     throw new ConfigError(
       `target "${target.name}" has no fingerprint, so a recording of it would be replayed after its prompt, model or tools change: ` +
@@ -75,7 +77,14 @@ async function runSuite(suite, opts = {}) {
     if (unknown.length) throw new ConfigError(`no case with id ${unknown.join(', ')}`);
     cases = cases.filter((c) => wanted.has(c.id));
   }
-  if (opts.tags && opts.tags.length) cases = cases.filter((c) => c.tags.some((t) => opts.tags.includes(t)));
+  if (opts.tags && opts.tags.length) {
+    const known = new Set(allCases.flatMap((c) => c.tags));
+    const unknown = opts.tags.filter((t) => !known.has(t));
+    if (unknown.length) throw new ConfigError(`no case has the tag ${unknown.join(', ')}; the tags are ${[...known].sort().join(', ') || 'none'}`);
+    cases = cases.filter((c) => c.tags.some((t) => opts.tags.includes(t)));
+  }
+  const repeat = count(opts.repeat ?? suite.repeat ?? 1, 'repeat');
+  const concurrency = count(opts.concurrency ?? suite.concurrency ?? 4, 'concurrency');
 
   // locked expectations, checked on the whole suite: a case left out by --only is not a removed one
   const lockPolicy = opts.lock || 'check';
@@ -106,17 +115,20 @@ async function runSuite(suite, opts = {}) {
   const cassette = new Cassette(suite.cassette, { mode });
   const tid = targetId(target);
   const judge = suite.judge || null;
-  const repeat = opts.repeat || suite.repeat || 1;
+  const judged = scored.filter((c) => c.expect.some((k) => k.kind === 'judge'));
+  if (judged.length && !judge) throw new ConfigError(`${judged.map((c) => c.id).join(', ')} have a judge check, and the suite has no judge`);
   const jobs = [];
   for (const c of scored) for (let rep = 1; rep <= (c.repeat || repeat); rep++) jobs.push({ c, rep });
+  if (!jobs.length) throw new ConfigError(`nothing to run: ${cases.length ? 'every selected case is unconfirmed (--include-unconfirmed scores them)' : 'no case selected'}`);
 
   const started = new Date();
-  const results = await pool(jobs, opts.concurrency || suite.concurrency || 4, async ({ c, rep }) => {
+  const results = await pool(jobs, concurrency, async ({ c, rep }) => {
     const r = await runOne({ suite, target, tid, cassette, mode, c, rep, retries: suite.retries });
     if (opts.onResult) opts.onResult(r);
     return r;
   });
-  if (cassette.recording) cassette.save({ prune: !!opts.prune });
+  // the doctor's and calibrate's judge verdicts (rep 0) are not this run's to drop
+  if (cassette.recording) cassette.save({ prune: !!opts.prune, keep: (entry) => / \(rep 0\)$/.test(entry.what) });
 
   const run = {
     format: 'ai-crashtest-run',
@@ -155,7 +167,7 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
           t0 = performance.now();
           return withTimeout(suite.timeoutMs, (signal) => target.run(c.input, { trace, signal, caseId: c.id, rep, tags: c.tags }));
         },
-        { attempts: retries, baseMs: suite.retryDelayMs ?? 1000 },
+        { attempts: retries + 1, baseMs: suite.retryDelayMs ?? 1000 },
       );
       return { output: normalizeOutput(value, trace), latencyMs: Math.round(performance.now() - t0), attempts };
     };
@@ -190,7 +202,7 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
  * Grades one output of one case: the abstain rule, every check and, for judge checks, the judge (through
  * the cassette). Resolves to `{ status, checks, judgeCalls, abstained, error? }`.
  */
-async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep = 1, retries = suite.retries ?? 3 }) {
+async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep = 1, retries = suite.retries ?? 2 }) {
   const judge = suite.judge || null;
   const graded = { checks: [], judgeCalls: [], abstained: false };
   let abstained = !!output.abstained;
@@ -209,7 +221,7 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
         const t0 = performance.now();
         const { value } = await cassette.through(jkey, `judge of ${c.id} (rep ${rep})`, async () => {
           const r = await retry(() => withTimeout(suite.timeoutMs, (signal) => judge.ask({ system: JUDGE_SYSTEM, prompt, schema: VERDICT_SCHEMA, signal })), {
-            attempts: retries,
+            attempts: retries + 1,
             baseMs: suite.retryDelayMs ?? 1000,
           });
           return { ...r.value, latencyMs: Math.round(performance.now() - t0) };
@@ -296,7 +308,13 @@ function saveRun(run, dir) {
 }
 
 function loadRun(file) {
-  const run = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let run;
+  try {
+    run = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new ConfigError(`${file} does not exist`);
+    throw new ConfigError(`${file} is not a readable run file (${err.message})`);
+  }
   if (run.format !== 'ai-crashtest-run') throw new ConfigError(`${file} is not an ai-crashtest run file`);
   if (run.version > RUN_VERSION) throw new ConfigError(`${file} was written by a newer ai-crashtest (run format ${run.version}); update to read it`);
   return run;

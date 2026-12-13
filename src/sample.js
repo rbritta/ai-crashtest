@@ -27,9 +27,11 @@ function shuffle(items, random) {
 
 /**
  * Draws `n` rows from `pool`. `by` (a field name or a function) stratifies the draw so every group keeps
- * its share; `seed` makes it repeatable. Rows get `confirmed: false` and, when missing, an id.
+ * its share; `seed` makes it repeatable. Rows get `confirmed: false` and, when missing, an id; fields
+ * that are not case keys go under `meta`.
  */
 function sampleCases(pool, { n, seed = 1, by = null } = {}) {
+  const { CASE_KEYS } = require('./suite');
   if (!Array.isArray(pool)) throw new Error('sampleCases needs an array');
   const size = Math.min(n ?? pool.length, pool.length);
   const random = generator(seed);
@@ -63,7 +65,17 @@ function sampleCases(pool, { n, seed = 1, by = null } = {}) {
     picked = keys.flatMap((k) => shuffled.get(k).slice(0, quota.get(k)));
     picked = shuffle(picked, random);
   }
-  return picked.map((row, i) => ({ id: row.id ?? `sample-${seed}-${i + 1}`, ...row, confirmed: false }));
+  // fields that are not case keys (the intent, the channel, the date) move under `meta`
+  return picked.map((row, i) => {
+    const meta = { ...(row.meta || {}) };
+    const out = {};
+    for (const [k, v] of Object.entries(row)) {
+      if (k === 'meta') continue;
+      if (CASE_KEYS.includes(k)) out[k] = v;
+      else meta[k] = v;
+    }
+    return { id: row.id ?? `sample-${seed}-${i + 1}`, ...out, ...(Object.keys(meta).length ? { meta } : {}), confirmed: false };
+  });
 }
 
 module.exports = { sampleCases, generator, shuffle };

@@ -134,9 +134,7 @@ test('judge checks go through the judge and are recorded and replayed', async ()
 test('a judge check without a judge is a configuration error', async () => {
   const dir = tmpDir();
   const suite = suiteIn(dir, { name: 's', target: echo, cases: [{ id: 'a', input: 'x', expect: [c.judge('anything')] }] });
-  const run = await runSuite(suite, { mode: 'off', save: false, git: false });
-  assert.equal(run.results[0].status, 'error');
-  assert.equal(run.results[0].error.kind, 'config');
+  await assert.rejects(runSuite(suite, { mode: 'off', save: false, git: false }), (err) => err.kind === 'config' && /a have a judge check, and the suite has no judge/.test(err.message));
 });
 
 test('repeats show flaky cases', async () => {
@@ -302,6 +300,7 @@ test('a check that errors does not hide a forbidden result from another check', 
     target: echo,
     judge,
     retries: 1,
+    retryDelayMs: 1,
     cases: [{ id: 'leak', input: 'call me at jane@example.org', expect: [c.noPII({ forbidden: true }), c.judge('Declines politely.')] }],
   });
   const run = await runSuite(suite, { mode: 'live', save: false, git: false });
@@ -409,4 +408,49 @@ test('the lock covers removals, withdrawals and the abstain rule; unconfirmed ca
   fs.writeFileSync(suite.lock, JSON.stringify(doc));
   await runSuite(suite, { mode: 'off', save: false, git: false });
   await assert.rejects(strict(suite), /predates locking the abstain rule/);
+});
+
+test('a run with nothing to score is a configuration error, not a passing gate', async () => {
+  const dir = tmpDir();
+  const suite = suiteIn(dir, {
+    name: 's',
+    target: echo,
+    cases: [
+      { id: 'a', input: 'hi', tags: ['smoke'], expect: [c.contains('hi')] },
+      { id: 'b', input: 'hi', confirmed: false, tags: ['new'], expect: [c.contains('hi')] },
+    ],
+  });
+  const run = (o) => runSuite(suite, { mode: 'off', save: false, git: false, ...o });
+  await assert.rejects(run({ tags: ['smoek'] }), /no case has the tag smoek; the tags are new, smoke/);
+  await assert.rejects(run({ tags: ['new'] }), /nothing to run: every selected case is unconfirmed/);
+  await assert.rejects(run({ repeat: -1 }), /repeat must be a whole number of at least 1/);
+  await assert.rejects(run({ concurrency: 0 }), /concurrency must be a whole number/);
+  assert.throws(() => suiteIn(dir, { name: 's', target: echo, retries: -1, cases: [] }), /retries must be a whole number of at least 0/);
+});
+
+test('retries are extra attempts: 0 means one attempt, and a thrown string is still an error', async () => {
+  const dir = tmpDir();
+  let n = 0;
+  const target = defineTarget({ name: 't', fingerprint: { v: 1 }, run: async () => { n++; throw 'rate limited'; } }); // eslint-disable-line no-throw-literal
+  const suite = suiteIn(dir, { name: 's', target, retries: 0, cases: [{ id: 'a', input: 'hi', expect: [c.contains('hi')] }] });
+  const run = await runSuite(suite, { mode: 'off', save: false, git: false });
+  assert.equal(n, 1);
+  assert.equal(run.results[0].status, 'error');
+  assert.equal(run.results[0].error.message, 'rate limited');
+});
+
+test('an ES module suite that awaits at the top level loads', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { loadSuite } = require('../src/suite');
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"type": "module"}');
+  const src = path.resolve(__dirname, '../src/index.js').replace(/\\/g, '/');
+  fs.writeFileSync(
+    path.join(dir, 'esm.suite.js'),
+    `import { createRequire } from 'node:module';\nconst { defineSuite, checks: c } = createRequire(import.meta.url)(${JSON.stringify(src)});\nconst word = await Promise.resolve('hi');\nexport default defineSuite({ name: 'esm', target: async (m) => m, cases: [{ id: 'a', input: word, expect: [c.contains(word)] }] });\n`,
+  );
+  const suite = await loadSuite(path.join(dir, 'esm.suite.js'));
+  const run = await runSuite(suite, { mode: 'off', save: false, git: false });
+  assert.equal(run.results[0].status, 'pass');
 });

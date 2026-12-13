@@ -89,12 +89,13 @@ class Cassette {
   /**
    * Writes the cassette when something was recorded. The file is read again first and only this run's
    * recordings are written over it, so two runs recording different targets at once both keep theirs;
-   * the write goes through a temporary file. With `prune`, drops every entry this run did not use.
+   * the write goes through a temporary file. With `prune`, drops every entry this run did not use,
+   * except those `keep(entry)` holds on to.
    */
-  save({ prune = false } = {}) {
+  save({ prune = false, keep = () => false } = {}) {
     if (!this.file || (!this.dirty && !prune)) return false;
     let entries;
-    if (prune) entries = Object.fromEntries(Object.entries(this.entries).filter(([k]) => this.used.has(k)));
+    if (prune) entries = Object.fromEntries(Object.entries(this.entries).filter(([k, e]) => this.used.has(k) || keep(e)));
     else {
       entries = readEntries(this.file);
       for (const key of this.recorded) entries[key] = this.entries[key];

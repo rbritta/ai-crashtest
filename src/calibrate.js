@@ -32,7 +32,7 @@ async function calibrate(suite, labels, { mode = 'replay' } = {}) {
       continue;
     }
     const output = normalizeOutput(row.output);
-    const g = await gradeOutput({ suite, cassette, c, output, rep: 0, retries: 1 });
+    const g = await gradeOutput({ suite, cassette, c, output, rep: 0, retries: 0 });
     if (g.status === 'error') {
       skipped.push({ index: i, caseId: row.caseId, reason: g.error.message });
       continue;

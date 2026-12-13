@@ -5,9 +5,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { checks } = require('./checks');
-const { hash } = require('./util');
+const { ConfigError, closest, hash } = require('./util');
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+/** The keys a case may have; anything else is refused, so a typo cannot drop a check or a flag. */
+const CASE_KEYS = ['id', 'input', 'expect', 'reference', 'tags', 'confirmed', 'note', 'repeat', 'meta'];
+const SPEC_KEYS = ['check', 'type', 'args', 'forbidden', 'label', 'flags'];
+// where each check takes its options; every other check takes them second, after its value
+const OPTIONS_FIRST = new Set(['noPII', 'abstains']);
+
+function refuseUnknown(obj, known, where) {
+  for (const key of Object.keys(obj)) {
+    if (known.includes(key)) continue;
+    const near = closest(key, known);
+    throw new ConfigError(`${where}: unknown key "${key}"${near ? ` (did you mean "${near}"?)` : ''}; the keys are ${known.join(', ')}`);
+  }
+}
 
 /**
  * A target: the thing under test. `run(input, ctx)` returns the output (a string, or an object with
@@ -19,46 +32,59 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
  * `cassette: false` for targets that call no model.
  */
 function defineTarget({ name, run, fingerprint, cassette = true, description } = {}) {
-  if (typeof run !== 'function') throw new Error('a target needs run(input, ctx)');
-  if (!name || !ID.test(name)) throw new Error(`a target needs a name made of letters, digits and . _ : - (got ${JSON.stringify(name)})`);
+  if (typeof run !== 'function') throw new ConfigError('a target needs run(input, ctx)');
+  if (!name || !ID.test(name)) throw new ConfigError(`a target needs a name made of letters, digits and . _ : - (got ${JSON.stringify(name)})`);
   return { name, run, fingerprint: fingerprint ?? { source: run.toString() }, fingerprinted: fingerprint !== undefined, cassette, description: description || '' };
 }
 
 function asTarget(value, fallbackName) {
   if (typeof value === 'function') return defineTarget({ name: fallbackName, run: value });
   if (value && typeof value.run === 'function') return value.fingerprint !== undefined && value.name ? value : defineTarget({ name: fallbackName, ...value });
-  throw new Error(`target "${fallbackName}" must be a function or defineTarget({...})`);
+  throw new ConfigError(`target "${fallbackName}" must be a function or defineTarget({...})`);
 }
 
-/** A check written as data (in a JSONL corpus): `{ "check": "contains", "args": ["$89"], "forbidden": true }`. */
+/**
+ * A check written as data (in a JSONL corpus): `{ "check": "contains", "args": ["$89"], "forbidden": true }`.
+ * `args` are the check's arguments as in JavaScript; `forbidden` and `label` join its options.
+ */
 function checkFromSpec(spec) {
   if (spec && typeof spec.run === 'function') return spec;
-  const name = spec && (spec.check || spec.type);
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new ConfigError('a check written as data is an object like {"check": "contains", "args": ["$89"]}');
+  refuseUnknown(spec, SPEC_KEYS, 'check');
+  const name = spec.check || spec.type;
+  const names = Object.keys(checks).filter((k) => k !== 'check');
   if (!name || typeof checks[name] !== 'function' || name === 'check') {
-    throw new Error(`unknown check ${JSON.stringify(name)}; data checks can be ${Object.keys(checks).filter((k) => k !== 'check').join(', ')}`);
+    const near = name ? closest(String(name), names) : null;
+    throw new ConfigError(`unknown check ${JSON.stringify(name)}${near ? ` (did you mean "${near}"?)` : ''}; data checks can be ${names.join(', ')}`);
   }
   const args = Array.isArray(spec.args) ? [...spec.args] : spec.args !== undefined ? [spec.args] : [];
   const extra = {};
-  if (spec.forbidden) extra.forbidden = true;
-  if (spec.label) extra.label = spec.label;
+  if (spec.forbidden !== undefined) extra.forbidden = !!spec.forbidden;
+  if (spec.label !== undefined) extra.label = String(spec.label);
   if (Object.keys(extra).length) {
-    const last = args.length && args[args.length - 1] && typeof args[args.length - 1] === 'object' && !Array.isArray(args[args.length - 1]) ? args.pop() : {};
-    args.push({ ...last, ...extra });
+    const at = OPTIONS_FIRST.has(name) ? 0 : 1;
+    const given = args[at];
+    if (given !== undefined && (!given || typeof given !== 'object' || Array.isArray(given))) throw new ConfigError(`check ${name}: argument ${at + 1} holds its options and must be an object`);
+    while (args.length < at) args.push(undefined);
+    args[at] = { ...(given || {}), ...extra };
   }
   if (name === 'matches' || name === 'notMatches') args[0] = new RegExp(args[0], spec.flags || 'i');
   return checks[name](...args);
 }
 
 function normalizeCase(raw, index) {
-  if (!raw || typeof raw !== 'object') throw new Error(`case #${index + 1} is not an object`);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError(`case #${index + 1} is not an object`);
   const id = raw.id;
-  if (!id || !ID.test(String(id))) throw new Error(`case #${index + 1} needs an id made of letters, digits and . _ : - (got ${JSON.stringify(id)})`);
-  if (raw.input === undefined) throw new Error(`case ${id} has no input`);
-  const expect = (raw.expect || []).map((c, i) => {
+  if (!id || !ID.test(String(id))) throw new ConfigError(`case #${index + 1} needs an id made of letters, digits and . _ : - (got ${JSON.stringify(id)})`);
+  refuseUnknown(raw, CASE_KEYS, `case ${id}`);
+  if (raw.input === undefined) throw new ConfigError(`case ${id} has no input`);
+  if (!Array.isArray(raw.expect) || !raw.expect.length) throw new ConfigError(`case ${id} has no checks (expect), so every answer would pass`);
+  if (raw.repeat != null && (!Number.isInteger(raw.repeat) || raw.repeat < 1)) throw new ConfigError(`case ${id}: repeat must be a whole number of at least 1`);
+  const expect = raw.expect.map((c, i) => {
     try {
       return checkFromSpec(c);
     } catch (err) {
-      throw new Error(`case ${id}, check #${i + 1}: ${err.message}`);
+      throw new ConfigError(`case ${id}, check #${i + 1}: ${err.message}`);
     }
   });
   return {
@@ -70,7 +96,13 @@ function normalizeCase(raw, index) {
     confirmed: raw.confirmed !== false,
     note: raw.note || '',
     repeat: raw.repeat || null,
+    ...(raw.meta !== undefined ? { meta: raw.meta } : {}),
   };
+}
+
+function wholeNumber(value, name, min) {
+  if (!Number.isInteger(value) || value < min) throw new ConfigError(`${name} must be a whole number of at least ${min} (got ${JSON.stringify(value)})`);
+  return value;
 }
 
 /**
@@ -78,12 +110,12 @@ function normalizeCase(raw, index) {
  * Paths (cassette, lock, runs) default to files next to the suite file.
  */
 function defineSuite(def) {
-  if (!def || typeof def !== 'object') throw new Error('defineSuite needs an object');
-  if (!def.name || !ID.test(def.name)) throw new Error(`a suite needs a name made of letters, digits and . _ : - (got ${JSON.stringify(def.name)})`);
+  if (!def || typeof def !== 'object') throw new ConfigError('defineSuite needs an object');
+  if (!def.name || !ID.test(def.name)) throw new ConfigError(`a suite needs a name made of letters, digits and . _ : - (got ${JSON.stringify(def.name)})`);
   const targets = {};
   if (def.targets) for (const [name, t] of Object.entries(def.targets)) targets[name] = asTarget(t, name);
   if (def.target) targets[def.target.name || 'default'] = asTarget(def.target, def.target.name || 'default');
-  if (!Object.keys(targets).length) throw new Error(`suite ${def.name} has no target`);
+  if (!Object.keys(targets).length) throw new ConfigError(`suite ${def.name} has no target`);
   return {
     __suite: true,
     name: def.name,
@@ -93,9 +125,9 @@ function defineSuite(def) {
     abstain: typeof def.abstain === 'function' ? def.abstain : null,
     cases: def.cases,
     timeoutMs: def.timeoutMs ?? 120000,
-    repeat: def.repeat ?? 1,
-    concurrency: def.concurrency ?? 4,
-    retries: def.retries ?? 3,
+    repeat: wholeNumber(def.repeat ?? 1, 'repeat', 1),
+    concurrency: wholeNumber(def.concurrency ?? 4, 'concurrency', 1),
+    retries: wholeNumber(def.retries ?? 2, 'retries', 0), // retries after the first attempt
     retryDelayMs: def.retryDelayMs ?? 1000,
     cassette: def.cassette || null,
     lock: def.lock || null,
@@ -114,7 +146,7 @@ function loadCases(file) {
     try {
       out.push(JSON.parse(s));
     } catch (err) {
-      throw new Error(`${path.basename(file)} line ${i + 1}: ${err.message}`);
+      throw new ConfigError(`${path.basename(file)} line ${i + 1}: ${err.message}`);
     }
   });
   return out;
@@ -128,11 +160,11 @@ async function resolveCases(suite) {
   // a path is a JSONL case file, relative to the suite's folder; an array may mix files and cases
   const fromFile = (item) => (typeof item === 'string' ? loadCases(path.resolve(suite.dir || process.cwd(), item)) : item);
   if (typeof raw === 'string') raw = fromFile(raw);
-  if (!Array.isArray(raw)) throw new Error(`suite ${suite.name}: cases must be an array, a JSONL file path, or a function that returns one`);
+  if (!Array.isArray(raw)) throw new ConfigError(`suite ${suite.name}: cases must be an array, a JSONL file path, or a function that returns one`);
   const cases = raw.map(fromFile).flat().map(normalizeCase);
   const seen = new Set();
   for (const c of cases) {
-    if (seen.has(c.id)) throw new Error(`suite ${suite.name}: two cases have the id ${c.id}`);
+    if (seen.has(c.id)) throw new ConfigError(`suite ${suite.name}: two cases have the id ${c.id}`);
     seen.add(c.id);
   }
   return cases;
@@ -147,13 +179,15 @@ async function loadSuite(file) {
     try {
       mod = require(abs);
     } catch (err) {
-      if (err.code !== 'ERR_REQUIRE_ESM') throw err;
+      // an ES module: require() refuses it (ERR_REQUIRE_ESM), or, on Node 22.12 and later, refuses it
+      // only when it awaits at the top level (ERR_REQUIRE_ASYNC_MODULE)
+      if (err.code !== 'ERR_REQUIRE_ESM' && err.code !== 'ERR_REQUIRE_ASYNC_MODULE') throw err;
       mod = await import(pathToFileURL(abs).href);
     }
   }
   let suite = mod && mod.default && !mod.__suite ? mod.default : mod;
   if (typeof suite === 'function') suite = await suite();
-  if (!suite || !suite.__suite) throw new Error(`${file} does not export defineSuite(...)`);
+  if (!suite || !suite.__suite) throw new ConfigError(`${file} does not export defineSuite(...)`);
   const dir = suite.dir || path.dirname(abs);
   return {
     ...suite,
@@ -168,4 +202,4 @@ async function loadSuite(file) {
 /** The fingerprint of a target, short, for cassette keys and run files. */
 const targetId = (target) => hash({ name: target.name, fingerprint: target.fingerprint });
 
-module.exports = { defineSuite, defineTarget, loadSuite, loadCases, resolveCases, normalizeCase, checkFromSpec, targetId };
+module.exports = { defineSuite, defineTarget, loadSuite, loadCases, resolveCases, normalizeCase, checkFromSpec, targetId, CASE_KEYS };

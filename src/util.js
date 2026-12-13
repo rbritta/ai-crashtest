@@ -3,6 +3,35 @@
 
 const crypto = require('node:crypto');
 
+/** A mistake in the suite, the cases or the command line: the CLI exits 2 on it, never 1. */
+class ConfigError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ConfigError';
+    this.kind = 'config';
+  }
+}
+
+/** The closest of `known` to a misspelled `name` (edit distance 2 or less), for "did you mean". */
+function closest(name, known) {
+  const d = (a, b) => {
+    const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      let prev = row[0];
+      row[0] = i;
+      for (let j = 1; j <= b.length; j++) {
+        const here = row[j];
+        row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = here;
+      }
+    }
+    return row[b.length];
+  };
+  let best = null;
+  for (const k of known) if (d(name, k) <= 2 && (!best || d(name, k) < d(name, best))) best = k;
+  return best;
+}
+
 /** JSON with object keys sorted at every level, so the same value always gives the same text. */
 function canonical(value) {
   return JSON.stringify(sortKeys(value));
@@ -85,17 +114,18 @@ function isRetryable(err) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Calls `fn(attempt)` until it succeeds or the attempts run out, waiting with jittered exponential backoff
- * between retryable failures. Resolves to `{ value, attempts }` so callers can record how many it took.
+ * Calls `fn(attempt)` until it succeeds or the attempts run out (at least one), waiting with jittered
+ * exponential backoff between retryable failures. Resolves to `{ value, attempts }` so callers can record
+ * how many it took. Whatever `fn` throws comes out as an Error, with `attempts` on it.
  */
 async function retry(fn, { attempts = 3, baseMs = 1000, maxMs = 30000, shouldRetry = isRetryable, wait = sleep } = {}) {
-  let last;
-  for (let attempt = 1; attempt <= attempts; attempt++) {
+  const total = Math.max(1, Math.floor(attempts) || 1);
+  for (let attempt = 1; ; attempt++) {
     try {
       return { value: await fn(attempt), attempts: attempt };
-    } catch (err) {
-      last = err;
-      if (attempt === attempts || !shouldRetry(err)) {
+    } catch (thrown) {
+      const err = thrown instanceof Error ? thrown : Object.assign(new Error(String(thrown)), { thrown });
+      if (attempt >= total || !shouldRetry(err)) {
         err.attempts = attempt;
         throw err;
       }
@@ -103,7 +133,6 @@ async function retry(fn, { attempts = 3, baseMs = 1000, maxMs = 30000, shouldRet
       await wait(Math.round(ceiling / 2 + Math.random() * (ceiling / 2)));
     }
   }
-  throw last;
 }
 
 /** Percentile of a numeric list (nearest-rank on the sorted values); null for an empty list. */
@@ -127,4 +156,4 @@ function show(value) {
   }
 }
 
-module.exports = { canonical, sortKeys, hash, pool, withTimeout, TimeoutError, retry, isRetryable, percentile, sum, show, sleep };
+module.exports = { ConfigError, closest, canonical, sortKeys, hash, pool, withTimeout, TimeoutError, retry, isRetryable, percentile, sum, show, sleep };

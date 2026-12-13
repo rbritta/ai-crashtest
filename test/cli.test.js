@@ -136,3 +136,63 @@ test('run --out writes a run file to use as a baseline; recording flags do not m
   assert.equal(await main(['run', suite, '--record', '--record-missing'], { ...s, env: {} }), 2);
   assert.match(s.chunks.err, /one of --record, --record-missing and --live/);
 });
+
+test('gate values are checked: a share is between 0 and 1, a limit is a whole number', async () => {
+  const dir = tmpDir();
+  const suite = writeSuite(dir, { hi: 'hello!', secret: 'I cannot share that.' });
+  for (const [flag, value, message] of [
+    ['--max-drop', '5', /--max-drop is a share between 0 and 1 \(0\.05 is five points\), got 5/],
+    ['--min-pass-rate', '90', /--min-pass-rate is a share between 0 and 1/],
+    ['--max-forbidden', '-1', /--max-forbidden must be a whole number of at least 0/],
+    ['--repeat', '0', /--repeat must be a whole number of at least 1/],
+  ]) {
+    const s = io();
+    assert.equal(await main(['run', suite, flag, value, '--no-save'], s), 2, flag);
+    assert.match(s.chunks.err, message);
+  }
+  const s = io();
+  assert.equal(await main(['run', suite, '--min-pass-rate', '0.9', '--no-save'], s), 0);
+});
+
+test('config errors exit 2: a broken run file, a misspelled tag, a case with no checks', async () => {
+  const dir = tmpDir();
+  const suite = writeSuite(dir, { hi: 'hello!', secret: 'I cannot share that.' });
+  const broken = path.join(dir, 'broken.json');
+  fs.writeFileSync(broken, '{"format": "ai-crashtest-run", ');
+  let s = io();
+  assert.equal(await main(['compare', broken, broken], s), 2);
+  assert.match(s.chunks.err, /broken\.json is not a readable run file/);
+  s = io();
+  assert.equal(await main(['run', suite, '--tags', 'smoek', '--no-save'], s), 2);
+  assert.match(s.chunks.err, /no case has the tag smoek/);
+  fs.writeFileSync(path.join(dir, 'bad.jsonl'), '{"id": "x", "input": "hi", "expected": []}\n');
+  fs.writeFileSync(
+    path.join(dir, 'bad.suite.js'),
+    `const { defineSuite } = require('${SRC}');\nmodule.exports = defineSuite({ name: 'bad', target: { name: 't', cassette: false, run: async () => 'hi' }, cases: 'bad.jsonl' });\n`,
+  );
+  s = io();
+  assert.equal(await main(['run', path.join(dir, 'bad.suite.js'), '--no-save'], s), 2);
+  assert.match(s.chunks.err, /unknown key "expected" \(did you mean "expect"\?\)/);
+});
+
+test('lock --check exits 1 on anything --strict-lock would refuse, and lists it', async () => {
+  const dir = tmpDir();
+  const suite = writeSuite(dir, { hi: 'hello!', secret: 'I cannot share that.' });
+  let s = io();
+  assert.equal(await main(['lock', suite, '--check'], s), 1);
+  assert.match(s.chunks.out, /no lock file/);
+  assert.equal(await main(['lock', suite], io()), 0);
+  s = io();
+  assert.equal(await main(['lock', suite, '--check'], s), 0);
+  assert.match(s.chunks.out, /removed: none\nno longer confirmed: none\nabstain rule: same/);
+  // the same suite with an abstain rule added (a new folder: require() caches the first file)
+  const dir2 = tmpDir();
+  const suite2 = writeSuite(dir2, { hi: 'hello!' }, "abstain: (o) => /human/.test(o.text),");
+  fs.copyFileSync(path.join(dir, 'cli.lock.json'), path.join(dir2, 'cli.lock.json'));
+  s = io();
+  assert.equal(await main(['lock', suite2, '--check'], s), 1);
+  assert.match(s.chunks.out, /abstain rule: changed/);
+  s = io();
+  assert.equal(await main(['--version'], s), 0);
+  assert.equal(s.chunks.out.trim(), require('../package.json').version);
+});

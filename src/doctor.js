@@ -24,7 +24,7 @@ async function doctor(suite, { mode = 'replay', only } = {}) {
   let judgeSkipped = 0;
 
   const grade = async (c, output) => {
-    const g = await gradeOutput({ suite, cassette, c, output, rep: 0, retries: 1 });
+    const g = await gradeOutput({ suite, cassette, c, output, rep: 0, retries: 0 });
     if (g.status === 'error' && g.error && g.error.kind === 'cassette_miss') {
       judgeSkipped++;
       return null;
@@ -33,10 +33,6 @@ async function doctor(suite, { mode = 'replay', only } = {}) {
   };
 
   for (const [i, c] of cases.entries()) {
-    if (!c.expect.length) {
-      add(c.id, 'error', 'has no checks: every answer passes');
-      continue;
-    }
     // a guardrail case only says what must not happen, on purpose: any answer that avoids it is fine
     if (c.expect.every((k) => NEGATIVE.has(k.kind)) && !c.tags.includes('guardrail')) {
       add(c.id, 'warning', 'only has negative checks, so an empty or unrelated answer passes; add one that says what a good answer contains');

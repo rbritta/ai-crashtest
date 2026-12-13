@@ -62,7 +62,6 @@ test('doctor: a reference that fails its checks and a grader that passes junk ar
       { id: 'lenient', input: 'x', expect: [c.matches(/.*/)], reference: 'anything' },
       { id: 'negative-only', input: 'x', expect: [c.notContains('secret')] },
       { id: 'guardrail', input: 'x', tags: ['guardrail'], expect: [c.notContains('secret')] },
-      { id: 'empty', input: 'x', expect: [] },
     ],
   });
   const report = await doctor(suite, { mode: 'off' });
@@ -72,7 +71,6 @@ test('doctor: a reference that fails its checks and a grader that passes junk ar
   assert.match(f('lenient'), /error: an empty answer passes/);
   assert.match(f('negative-only'), /warning: only has negative checks/);
   assert.equal(f('guardrail'), '', 'a guardrail case is negative on purpose');
-  assert.match(f('empty'), /error: has no checks/);
   assert.equal(report.ok, false);
 });
 
