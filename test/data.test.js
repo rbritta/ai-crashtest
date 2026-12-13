@@ -1,5 +1,7 @@
 'use strict';
-require('./helpers');
+const { tmpDir } = require('./helpers');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { validate } = require('../src/schema');
@@ -111,4 +113,21 @@ test('cases: a JSONL path, relative to the suite, alone or mixed with cases', as
   assert.deepEqual(mixed.map((c) => c.id), ['a', 'b', 'c']);
   assert.equal(mixed[0].expect[0].kind, 'contains');
   await assert.rejects(resolveCases(suiteIn(dir, { name: 's', target, cases: 42 })), /cases must be an array, a JSONL file path/);
+});
+
+test('saving a cassette keeps what another run recorded in the meantime', () => {
+  const { Cassette } = require('../src/cassette');
+  const dir = tmpDir();
+  const file = path.join(dir, 'c.json');
+  const a = new Cassette(file, { mode: 'record' });
+  const b = new Cassette(file, { mode: 'record' });
+  return Promise.all([a.through('k1', 'one', async () => 1), b.through('k2', 'two', async () => 2)]).then(() => {
+    a.save();
+    b.save();
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')).entries;
+    assert.deepEqual(Object.keys(saved).sort(), ['k1', 'k2']);
+    assert.deepEqual(fs.readdirSync(dir), ['c.json'], 'no temporary file left behind');
+    fs.writeFileSync(file, '{"entries": ');
+    assert.throws(() => new Cassette(file), /c\.json is not a readable cassette/);
+  });
 });

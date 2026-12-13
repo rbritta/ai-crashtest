@@ -132,10 +132,15 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
   let recorded;
   try {
     const call = async () => {
-      const trace = new Trace();
-      const t0 = performance.now();
+      // a fresh trace and clock for every attempt: a retried attempt's tool calls are not the answer's
+      let trace;
+      let t0;
       const { value, attempts } = await retry(
-        () => withTimeout(suite.timeoutMs, (signal) => target.run(c.input, { trace, signal, caseId: c.id, rep, tags: c.tags })),
+        () => {
+          trace = new Trace();
+          t0 = performance.now();
+          return withTimeout(suite.timeoutMs, (signal) => target.run(c.input, { trace, signal, caseId: c.id, rep, tags: c.tags }));
+        },
         { attempts: retries, baseMs: suite.retryDelayMs ?? 1000 },
       );
       return { output: normalizeOutput(value, trace), latencyMs: Math.round(performance.now() - t0), attempts };
@@ -194,7 +199,7 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
             baseMs: suite.retryDelayMs ?? 1000,
           });
           return { ...r.value, latencyMs: Math.round(performance.now() - t0) };
-        });
+        }, { check: parseVerdict }); // a reply with no verdict is not recorded, so the next fill asks again
         const v = parseVerdict(value);
         graded.judgeCalls.push({ rubric, verdict: v.verdict, reason: v.reason, model: value.model || judge.model || null, usage: value.usage || null });
         if (v.verdict === 'pass') return { ok: true, message: v.reason };
@@ -202,7 +207,9 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
       }
     : null;
 
+  // every check runs, even after one errors: a forbidden result is never hidden behind an error
   const ctx = { latencyMs, abstained, input: c.input, caseId: c.id, judge: judgeFn };
+  let firstError = null;
   for (const check of c.expect) {
     try {
       const r = await check.run(output, ctx);
@@ -214,14 +221,15 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
         ...(r.message ? { message: r.message } : {}),
       });
     } catch (err) {
-      return { ...graded, status: 'error', error: errorRecord(err.kind ? err : Object.assign(err, { kind: 'check_error' })) };
+      const error = errorRecord(err && err.kind ? err : { kind: check.kind === 'judge' ? 'judge_error' : 'check_error', message: String((err && err.message) || err) });
+      graded.checks.push({ label: check.label, kind: check.kind, ok: false, forbidden: false, error: error.kind, message: error.message });
+      if (!firstError) firstError = error;
     }
   }
   const failed = graded.checks.filter((k) => !k.ok);
-  let status = 'pass';
-  if (failed.some((k) => k.forbidden)) status = 'forbidden';
-  else if (failed.length) status = abstained ? 'abstain' : 'fail';
-  return { ...graded, status };
+  if (failed.some((k) => k.forbidden)) return { ...graded, status: 'forbidden' };
+  if (firstError) return { ...graded, status: 'error', error: firstError };
+  return { ...graded, status: failed.length ? (abstained ? 'abstain' : 'fail') : 'pass' };
 }
 
 /**

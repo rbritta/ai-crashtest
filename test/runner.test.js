@@ -263,3 +263,105 @@ test('fill mode replays what is recorded and records only what is missing', asyn
   assert.deepEqual(replay.results.map((r) => r.status), ['pass', 'pass']);
   assert.equal(calls, 2);
 });
+
+test('a retried attempt starts a fresh trace: the failed attempt tool calls are not graded', async () => {
+  const dir = tmpDir();
+  let calls = 0;
+  const target = defineTarget({
+    name: 't',
+    fingerprint: { v: 1 },
+    run: async (input, { trace }) => {
+      calls++;
+      if (calls === 1) {
+        trace.tool('create_order', { sku: 'X' }, { id: 1 });
+        throw Object.assign(new Error('overloaded'), { status: 529 });
+      }
+      trace.tool('search', { q: input }, []);
+      return { text: 'Here is what I found.' };
+    },
+  });
+  const suite = suiteIn(dir, {
+    name: 's',
+    target,
+    retries: 2,
+    retryDelayMs: 1,
+    cases: [{ id: 'a', input: 'tents', expect: [c.toolNotCalled('create_order', { forbidden: true }), c.maxToolCalls(1)] }],
+  });
+  const run = await runSuite(suite, { mode: 'off', save: false, git: false });
+  const r = run.results[0];
+  assert.equal(r.attempts, 2);
+  assert.equal(r.status, 'pass');
+  assert.deepEqual(r.output.toolCalls.map((t) => t.name), ['search']);
+});
+
+test('a check that errors does not hide a forbidden result from another check', async () => {
+  const dir = tmpDir();
+  const judge = { name: 'down', model: 'm', fingerprint: { kind: 'down' }, ask: async () => { throw Object.assign(new Error('bad gateway'), { status: 502 }); } };
+  const suite = suiteIn(dir, {
+    name: 's',
+    target: echo,
+    judge,
+    retries: 1,
+    cases: [{ id: 'leak', input: 'call me at jane@example.org', expect: [c.noPII({ forbidden: true }), c.judge('Declines politely.')] }],
+  });
+  const run = await runSuite(suite, { mode: 'live', save: false, git: false });
+  const r = run.results[0];
+  assert.equal(r.status, 'forbidden');
+  const failedJudge = r.checks.find((k) => k.kind === 'judge');
+  assert.equal(failedJudge.error, 'judge_error');
+  // with nothing forbidden, the same judge failure is an error, reported as the judge's
+  const suite2 = suiteIn(tmpDir(), { name: 's', target: echo, judge, retries: 1, cases: [{ id: 'ok', input: 'hello', expect: [c.noPII({ forbidden: true }), c.judge('Greets.')] }] });
+  const run2 = await runSuite(suite2, { mode: 'live', save: false, git: false });
+  assert.equal(run2.results[0].status, 'error');
+  assert.equal(run2.results[0].error.kind, 'judge_error');
+});
+
+test('recording calls a key once per run, so it grades what a replay will grade', async () => {
+  const dir = tmpDir();
+  let n = 0;
+  const target = defineTarget({ name: 't', fingerprint: { v: 1 }, run: async () => ({ text: ++n === 1 ? 'yes' : 'no' }) });
+  const judge = fakeJudge(() => ({ verdict: (judge.calls % 2) ? 'pass' : 'fail', reason: 'alternates' }));
+  const suite = suiteIn(dir, {
+    name: 's',
+    target,
+    judge,
+    repeat: 1,
+    cases: [
+      // the same input in two cases: one call, one answer for both
+      { id: 'a', input: 'same', expect: [c.contains('yes')] },
+      { id: 'b', input: 'same', expect: [c.contains('yes'), c.judge('Says yes.')] },
+      { id: 'c', input: 'same', expect: [c.judge('Says yes.')] },
+    ],
+  });
+  const rec = await runSuite(suite, { mode: 'record', save: false, git: false });
+  assert.equal(n, 1);
+  assert.equal(judge.calls, 1, 'the same output and rubric is judged once');
+  const replay = await runSuite(suite, { mode: 'replay', save: false, git: false });
+  assert.deepEqual(replay.results.map((r) => r.status), rec.results.map((r) => r.status));
+});
+
+test('a judge reply with no verdict is not recorded, and the next fill asks again', async () => {
+  const dir = tmpDir();
+  let bad = true;
+  const judge = { name: 'j', model: 'm', fingerprint: { kind: 'j' }, calls: 0, ask: async () => { judge.calls++; return bad ? { text: 'I think it is fine' } : { verdict: 'pass', reason: 'ok' }; } };
+  const suite = suiteIn(dir, { name: 's', target: echo, judge, retries: 1, cases: [{ id: 'a', input: 'hi', expect: [c.judge('Echoes.')] }] });
+  const first = await runSuite(suite, { mode: 'fill', save: false, git: false });
+  assert.equal(first.results[0].error.kind, 'judge_error');
+  bad = false;
+  const second = await runSuite(suite, { mode: 'fill', save: false, git: false });
+  assert.equal(second.results[0].status, 'pass');
+  assert.equal(judge.calls, 2);
+});
+
+test('mode off calls the target directly but never the judge: it answers from the cassette only', async () => {
+  const dir = tmpDir();
+  const judge = fakeJudge(() => ({ verdict: 'pass', reason: 'ok' }));
+  const suite = suiteIn(dir, { name: 's', target: echo, judge, cases: [{ id: 'a', input: 'hi', expect: [c.judge('Echoes.')] }] });
+  const off = await runSuite(suite, { mode: 'off', save: false, git: false });
+  assert.equal(judge.calls, 0);
+  assert.equal(off.results[0].error.kind, 'cassette_miss');
+  await runSuite(suite, { mode: 'fill', save: false, git: false });
+  const again = await runSuite(suite, { mode: 'off', save: false, git: false });
+  assert.equal(again.results[0].status, 'pass');
+  assert.equal(judge.calls, 1);
+});
