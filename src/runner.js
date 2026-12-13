@@ -77,16 +77,24 @@ async function runSuite(suite, opts = {}) {
   }
   if (opts.tags && opts.tags.length) cases = cases.filter((c) => c.tags.some((t) => opts.tags.includes(t)));
 
-  // locked expectations
+  // locked expectations, checked on the whole suite: a case left out by --only is not a removed one
   const lockPolicy = opts.lock || 'check';
-  const lock = lockPolicy === 'ignore' ? { present: false, changed: [], unlocked: [], removed: [] } : checkLock(cases, suite.lock);
-  if (lock.changed.length) {
-    throw new ConfigError(
-      `the expectations of ${lock.changed.join(', ')} changed after they were locked; review the change and run \`crashtest lock\` to accept it`,
-    );
+  const accept = 'review the change and run `crashtest lock` to accept it';
+  const selected = new Set(cases.map((c) => c.id));
+  const whole = lockPolicy === 'ignore' ? null : checkLock(allCases, suite.lock, suite);
+  const lock = whole
+    ? { ...whole, changed: whole.changed.filter((id) => selected.has(id)), unlocked: whole.unlocked.filter((id) => selected.has(id)) }
+    : { present: false, changed: [], unlocked: [], removed: [], withdrawn: [], grading: 'unlocked' };
+  if (lock.changed.length) throw new ConfigError(`the expectations of ${lock.changed.join(', ')} changed after they were locked; ${accept}`);
+  if (lock.present && lock.grading === 'changed') throw new ConfigError(`the suite's abstain rule changed after it was locked; ${accept}`);
+  if (lockPolicy === 'strict') {
+    const lockName = path.basename(suite.lock);
+    if (!lock.present) throw new ConfigError(`--strict-lock: ${lockName} does not exist`);
+    if (lock.unlocked.length) throw new ConfigError(`--strict-lock: ${lock.unlocked.join(', ')} are not locked yet; ${accept}`);
+    if (lock.removed.length) throw new ConfigError(`--strict-lock: ${lock.removed.join(', ')} are locked but gone from the suite; ${accept}`);
+    if (lock.withdrawn.length) throw new ConfigError(`--strict-lock: ${lock.withdrawn.join(', ')} are locked but no longer confirmed; ${accept}`);
+    if (lock.grading === 'unlocked') throw new ConfigError(`--strict-lock: ${lockName} predates locking the abstain rule; run \`crashtest lock\` once to add it`);
   }
-  if (lockPolicy === 'strict' && !lock.present) throw new ConfigError(`--strict-lock: ${path.basename(suite.lock)} does not exist`);
-  if (lockPolicy === 'strict' && lock.unlocked.length) throw new ConfigError(`--strict-lock: ${lock.unlocked.join(', ')} are not locked yet`);
 
   const skipped = [];
   const scored = [];
@@ -122,7 +130,7 @@ async function runSuite(suite, opts = {}) {
     startedAt: started.toISOString(),
     finishedAt: new Date().toISOString(),
     git: opts.git === false ? null : gitInfo(suite.dir),
-    lock: { present: lock.present, unlocked: lock.unlocked, removed: lock.removed },
+    lock: { present: lock.present, unlocked: lock.unlocked, removed: lock.removed, withdrawn: lock.withdrawn },
     skipped,
     results,
   };

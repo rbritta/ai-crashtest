@@ -209,15 +209,26 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
         const suite = await loadSuite(args[0]);
         const cases = await resolveCases(suite);
         if (opts.check) {
-          const lock = checkLock(cases, suite.lock);
+          const lock = checkLock(cases, suite.lock, suite);
           if (!lock.present) {
             out(`no lock file at ${suite.lock}`);
             return 1;
           }
-          out(`changed: ${lock.changed.join(', ') || 'none'}\nnot locked: ${lock.unlocked.join(', ') || 'none'}\nremoved: ${lock.removed.join(', ') || 'none'}`);
-          return lock.changed.length ? 1 : 0;
+          const ids = (xs) => xs.join(', ') || 'none';
+          out(
+            [
+              `changed: ${ids(lock.changed)}`,
+              `not locked: ${ids(lock.unlocked)}`,
+              `removed: ${ids(lock.removed)}`,
+              `no longer confirmed: ${ids(lock.withdrawn)}`,
+              `abstain rule: ${lock.grading}`,
+            ].join('\n'),
+          );
+          // anything --strict-lock would refuse
+          const drift = lock.changed.length + lock.unlocked.length + lock.removed.length + lock.withdrawn.length;
+          return drift || lock.grading !== 'same' ? 1 : 0;
         }
-        const n = writeLock(suite.name, cases, suite.lock);
+        const n = writeLock(suite.name, cases, suite.lock, suite);
         out(`locked ${n} case(s) in ${path.relative(process.cwd(), suite.lock) || suite.lock}`);
         return 0;
       }

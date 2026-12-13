@@ -60,15 +60,15 @@ function validate(schema, value, path = '$') {
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     for (const key of schema.required || []) {
-      if (!(key in value)) errors.push({ path: `${path}.${key}`, message: 'is required' });
+      if (!Object.hasOwn(value, key)) errors.push({ path: `${path}.${key}`, message: 'is required' });
     }
     const props = schema.properties || {};
     for (const [key, sub] of Object.entries(props)) {
-      if (key in value) errors.push(...validate(sub, value[key], `${path}.${key}`));
+      if (Object.hasOwn(value, key)) errors.push(...validate(sub, value[key], `${path}.${key}`));
     }
     if (schema.additionalProperties !== undefined && schema.additionalProperties !== true) {
       for (const key of Object.keys(value)) {
-        if (key in props) continue;
+        if (Object.hasOwn(props, key)) continue;
         if (schema.additionalProperties === false) errors.push({ path: `${path}.${key}`, message: 'is not allowed' });
         else errors.push(...validate(schema.additionalProperties, value[key], `${path}.${key}`));
       }

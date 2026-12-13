@@ -381,3 +381,32 @@ test('a target that uses the cassette needs a fingerprint; a custom judge counts
   assert.notDeepEqual(strict.fingerprint, lenient.fingerprint);
   assert.deepEqual(judges.custom(async () => ({}), { fingerprint: { model: 'm-1' } }).fingerprint, { model: 'm-1' });
 });
+
+test('the lock covers removals, withdrawals and the abstain rule; unconfirmed cases are not gold yet', async () => {
+  const dir = tmpDir();
+  const cases = [
+    { id: 'a', input: 'hi', expect: [c.contains('hi')] },
+    { id: 'constructor', input: 'yo', expect: [c.contains('yo')] },
+    { id: 'sampled', input: 'hey', confirmed: false, expect: [c.contains('hey')] },
+  ];
+  const abstain = (o) => /human/.test(o.text);
+  const def = { name: 's', target: echo, abstain, cases };
+  const suite = suiteIn(dir, def);
+  writeLock('s', await resolveCases(suite), suite.lock, suite);
+  const strict = (s, extra = {}) => runSuite(s, { mode: 'off', lock: 'strict', save: false, git: false, ...extra });
+  const ok = await strict(suite);
+  assert.equal(ok.summary.attempts, 2, 'the unconfirmed case is skipped, not reported as unlocked');
+  await strict(suite, { only: ['a'] }); // a case left out by --only is not removed
+  await assert.rejects(strict(suiteIn(dir, { ...def, cases: cases.slice(0, 1) })), /constructor are locked but gone/);
+  await assert.rejects(strict(suiteIn(dir, { ...def, cases: [{ ...cases[0], confirmed: false }, ...cases.slice(1)] })), /a are locked but no longer confirmed/);
+  // the abstain rule decides grades too: changing it stops any run, like a changed case
+  const looser = suiteIn(dir, { ...def, abstain: () => true });
+  await assert.rejects(runSuite(looser, { mode: 'off', save: false, git: false }), /abstain rule changed/);
+  // a lock written before the rule was locked is refused only by --strict-lock
+  const fs = require('node:fs');
+  const doc = JSON.parse(fs.readFileSync(suite.lock, 'utf8'));
+  delete doc.grading;
+  fs.writeFileSync(suite.lock, JSON.stringify(doc));
+  await runSuite(suite, { mode: 'off', save: false, git: false });
+  await assert.rejects(strict(suite), /predates locking the abstain rule/);
+});

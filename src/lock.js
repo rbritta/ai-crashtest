@@ -1,7 +1,9 @@
 'use strict';
 // Locked cases: once a case's expectations are reviewed, its fingerprint goes into the lock file, and a
 // run refuses to score a case whose input or expectations changed afterwards. Changing a gold answer is
-// then a visible act (`crashtest lock`, a diff in review), never a quiet edit that moves the score.
+// then a visible act (`crashtest lock`, a diff in review), never a quiet edit that moves the score. The
+// lock also holds the suite's abstain rule, which decides grades too, and with --strict-lock a locked
+// case that is gone or no longer confirmed stops the run: deleting a case is an edit like any other.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,36 +18,57 @@ function caseFingerprint(c) {
   });
 }
 
+/** The fingerprint of the suite-wide grading rules: today, the abstain rule. */
+const gradingFingerprint = ({ abstain } = {}) => ({ abstain: typeof abstain === 'function' ? hash(abstain.toString()) : null });
+
 function readLock(file) {
   if (!file || !fs.existsSync(file)) return null;
-  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
-  return doc.cases || {};
+  let doc;
+  try {
+    doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw Object.assign(new Error(`${file} is not a readable lock file (${err.message})`), { kind: 'config' });
+  }
+  return { cases: doc.cases || {}, grading: doc.grading || null };
 }
 
-/** Compares the cases with the lock: `{ present, changed, unlocked, removed }` (lists of ids). */
-function checkLock(cases, file) {
-  const locked = readLock(file);
-  if (!locked) return { present: false, changed: [], unlocked: [], removed: [] };
+/**
+ * Compares the cases with the lock. Lists of ids: `changed` (expectations edited), `unlocked` (confirmed
+ * but never locked), `removed` (locked, now gone), `withdrawn` (locked, now `confirmed: false`), and
+ * `grading`: 'same', 'changed', or 'unlocked' for a lock written before the abstain rule was locked.
+ * Pass every case of the suite: a case left out would count as removed.
+ */
+function checkLock(cases, file, suite = {}) {
+  const lock = readLock(file);
+  if (!lock) return { present: false, changed: [], unlocked: [], removed: [], withdrawn: [], grading: 'unlocked' };
+  const locked = lock.cases;
   const ids = new Set(cases.map((c) => c.id));
   const changed = [];
   const unlocked = [];
+  const withdrawn = [];
   for (const c of cases) {
-    if (!(c.id in locked)) unlocked.push(c.id);
+    const has = Object.hasOwn(locked, c.id);
+    if (!c.confirmed) {
+      if (has) withdrawn.push(c.id);
+    } else if (!has) unlocked.push(c.id);
     else if (locked[c.id] !== caseFingerprint(c)) changed.push(c.id);
   }
   const removed = Object.keys(locked).filter((id) => !ids.has(id));
-  return { present: true, changed, unlocked, removed };
+  const now = gradingFingerprint(suite);
+  const grading = !lock.grading ? 'unlocked' : lock.grading.abstain === now.abstain ? 'same' : 'changed';
+  return { present: true, changed, unlocked, removed, withdrawn, grading };
 }
 
-/** Writes the lock for these cases (confirmed cases only: an unreviewed case is not gold yet). */
-function writeLock(suiteName, cases, file) {
+/** Writes the lock for these cases (confirmed cases only: an unreviewed case is not gold yet). Returns how many. */
+function writeLock(suiteName, cases, file, suite = {}) {
   const entries = {};
   for (const c of [...cases].sort((a, b) => a.id.localeCompare(b.id))) {
     if (c.confirmed) entries[c.id] = caseFingerprint(c);
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify({ format: 'ai-crashtest-lock', version: 1, suite: suiteName, cases: entries }, null, 2)}\n`);
+  const doc = { format: 'ai-crashtest-lock', version: 2, suite: suiteName, grading: gradingFingerprint(suite), cases: entries };
+  fs.writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
   return Object.keys(entries).length;
 }
 
-module.exports = { caseFingerprint, checkLock, writeLock, readLock };
+module.exports = { caseFingerprint, gradingFingerprint, checkLock, writeLock, readLock };

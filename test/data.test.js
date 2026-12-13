@@ -131,3 +131,10 @@ test('saving a cassette keeps what another run recorded in the meantime', () => 
     assert.throws(() => new Cassette(file), /c\.json is not a readable cassette/);
   });
 });
+
+test('schema: inherited names are not properties ("constructor", "__proto__")', () => {
+  assert.equal(validate({ type: 'object', required: ['constructor'] }, {}).length, 1);
+  const proto = JSON.parse('{"__proto__": {"x": 1}}');
+  assert.equal(validate({ type: 'object', properties: { a: { type: 'string' } }, additionalProperties: false }, proto).length, 1);
+  assert.equal(validate({ type: 'object', properties: { toString: { type: 'string' } }, additionalProperties: false }, { toString: 'ok' }).length, 0);
+});
