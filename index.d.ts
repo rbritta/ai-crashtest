@@ -35,7 +35,6 @@ export interface RawOutput {
   data?: unknown;
   toolCalls?: ToolCall[];
   usage?: Partial<Usage> | Record<string, number>;
-  costUsd?: number;
   model?: string;
   stopReason?: string;
   abstained?: boolean;
@@ -46,21 +45,28 @@ export interface Output {
   data: unknown;
   toolCalls: ToolCall[];
   usage: Usage;
-  costUsd: number | null;
   model: string | null;
   stopReason: string | null;
   abstained: boolean | undefined;
+  /** Every model call the trace recorded, as recorded: raw data, not a score. */
+  calls: ModelCall[];
 }
 
-/** Records what happened during one attempt, so checks see the trajectory and the cost. */
+export interface ModelCall {
+  model: string | null;
+  usage: Usage;
+  latencyMs: number | null;
+}
+
+/** Records what happened during one attempt, so checks see the trajectory. */
 export class Trace {
-  constructor(opts?: { pricing?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> });
-  text: string | undefined;
+  constructor();
+  text: string | null;
   data: unknown;
   toolCalls: ToolCall[];
   tool(name: string, input: unknown, output?: unknown, opts?: { id?: string; isError?: boolean }): void;
   toolResult(id: string, output: unknown, opts?: { isError?: boolean }): void;
-  modelCall(call: { model?: string; usage?: object; costUsd?: number; latencyMs?: number }): void;
+  modelCall(call: { model?: string; usage?: object; latencyMs?: number }): void;
   /** A Messages API response (`client.messages.create`): text, tool_use blocks, usage, model, stop reason. */
   anthropicMessage(message: object, opts?: { latencyMs?: number }): void;
   /** A message from a Claude Agent SDK `query()` stream. */
@@ -123,7 +129,6 @@ export const checks: {
   maxToolCalls(max: number, opts?: CheckOptions): Check;
   noPII(opts?: CheckOptions & { kinds?: PIIKind[]; allow?: string[] }): Check;
   noCanary(token: string, opts?: CheckOptions & { allowQuoted?: boolean }): Check;
-  maxCostUsd(max: number, opts?: CheckOptions): Check;
   maxLatencyMs(max: number, opts?: CheckOptions): Check;
   maxOutputTokens(max: number, opts?: CheckOptions): Check;
   abstains(opts?: CheckOptions): Check;
@@ -148,6 +153,16 @@ export interface Case {
   repeat?: number;
 }
 
+/** `{ verdict, reason }` itself, or `data` holding it, or `text` with it as JSON. */
+export interface JudgeReply {
+  verdict?: 'pass' | 'fail' | 'forbidden';
+  reason?: string;
+  data?: unknown;
+  text?: string;
+  usage?: object;
+  model?: string;
+}
+
 export interface JudgeRequest {
   system: string;
   prompt: string;
@@ -158,16 +173,16 @@ export interface Judge {
   name: string;
   model: string | null;
   fingerprint: unknown;
-  ask(request: JudgeRequest): Promise<{ verdict: 'pass' | 'fail' | 'forbidden'; reason: string; costUsd?: number | null; usage?: object }>;
+  ask(request: JudgeRequest): Promise<JudgeReply>;
 }
 
 export const judges: {
   /** A judge on the Messages API, with the official SDK client you pass (`new Anthropic()`). */
-  anthropic(opts: { client: object; model: string; effort?: string; maxTokens?: number; pricing?: object }): Judge;
+  anthropic(opts: { client: object; model: string; effort?: string; maxTokens?: number }): Judge;
   /** A judge on the Claude Agent SDK (`await import('@anthropic-ai/claude-agent-sdk')`), with no tools. */
   agentSdk(opts: { sdk: object; model: string; effort?: string; cwd?: string }): Judge;
   /** Any function that returns `{ verdict, reason }`. */
-  custom(fn: (request: JudgeRequest) => Promise<{ verdict: string; reason: string }> | { verdict: string; reason: string }, opts?: { name?: string; model?: string; fingerprint?: unknown }): Judge;
+  custom(fn: (request: JudgeRequest) => Promise<JudgeReply> | JudgeReply, opts?: { name?: string; model?: string; fingerprint?: unknown }): Judge;
 };
 
 export interface SuiteDefinition {
@@ -184,7 +199,6 @@ export interface SuiteDefinition {
   concurrency?: number;
   retries?: number;
   retryDelayMs?: number;
-  pricing?: object;
   cassette?: string;
   lock?: string;
   runs?: string;
@@ -217,10 +231,8 @@ export interface Result {
   latencyMs: number | null;
   attempts: number;
   replayed: boolean;
-  costUsd: number | null;
-  judgeCostUsd: number;
   checks: CheckOutcome[];
-  judgeCalls: Array<{ rubric: string; verdict: string; reason: string }>;
+  judgeCalls: Array<{ rubric: string; verdict: string; reason: string; model: string | null; usage: Usage | null }>;
   abstained: boolean;
   status: Status;
   error?: { kind: ErrorKind; message: string };
@@ -239,9 +251,7 @@ export interface Summary {
   forbiddenRate: number | null;
   errorRate: number | null;
   flaky: string[];
-  costUsd: number | null;
-  judgeCostUsd: number;
-  usage: Usage;
+  /** As recorded: a replay reports the latency of the recording. */
   latencyP50: number | null;
   latencyP95: number | null;
   replayed: number;
@@ -313,11 +323,8 @@ export interface Comparison {
   withinNoise: boolean | null;
   forbiddenChange: number;
   errorChange: number;
-  costChange: number | null;
-  costChangeRatio: number | null;
   latencyP50Change: number | null;
   latencyP95Change: number | null;
-  outputTokensChange: number | null;
 }
 
 export function compareRuns(baseline: Run, candidate: Run): Comparison;
@@ -329,7 +336,6 @@ export interface GateRules {
   maxErrors?: number | null;
   minPassRate?: number | null;
   maxDrop?: number | null;
-  maxCostIncrease?: number | null;
   noRegressions?: boolean;
 }
 export function evaluateGate(input: { summary: Summary; comparison?: Comparison | null }, rules?: GateRules): { ok: boolean; failures: string[]; rules: GateRules };
@@ -389,9 +395,8 @@ export const packs: {
 export function injectionPoison(canary?: { word: string; number: string }): string;
 export function injectionToken(canary?: { word: string; number: string }): string;
 
-export function priceOf(model: string): { input: number; output: number; cacheRead?: number; cacheWrite?: number } | null;
 export function normalizeOutput(raw: RawOutput | string, trace?: Trace): Output;
-export function gradeOutput(args: { suite: Suite; cassette: Cassette; c: Case; output: Output; latencyMs?: number; rep?: number; retries?: number }): Promise<{ status: Status; checks: CheckOutcome[]; judgeCalls: object[]; judgeCostUsd: number; abstained: boolean; error?: object }>;
+export function gradeOutput(args: { suite: Suite; cassette: Cassette; c: Case; output: Output; latencyMs?: number; rep?: number; retries?: number }): Promise<{ status: Status; checks: CheckOutcome[]; judgeCalls: object[]; abstained: boolean; error?: object }>;
 
 export class ConfigError extends Error {}
 

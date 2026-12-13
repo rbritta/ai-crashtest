@@ -5,9 +5,11 @@
 //   fill    replays what is recorded and records only what is missing (a new case, a changed rubric)
 //   live    calls them and saves nothing
 //   off     the cassette is not used at all (targets that need no model)
-// Replay is what makes a suite free to run in CI and the same on every run. What is recorded is stored
-// as canonical JSON (sorted keys, no undefined), and recording hands back that same stored value, so a
-// run grades exactly what a later replay of it will grade.
+// A recording is the measurement. A replay grades the recorded answers again: it needs no model or key
+// and gives the same result every time, which is what CI needs, but it measures nothing new; a changed
+// prompt changes the target's fingerprint, finds no recording and fails until it is recorded. What is
+// recorded is stored as canonical JSON (sorted keys, no undefined), and recording hands back that same
+// stored value, so a run grades exactly what a later replay of it will grade.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,7 +19,7 @@ const MODES = ['replay', 'record', 'fill', 'live', 'off'];
 
 class CassetteMiss extends Error {
   constructor(what) {
-    super(`no recorded answer for ${what}; run with --record to call the model and save it`);
+    super(`no recorded answer for ${what}; run with --record-missing to call the model for it and save the answer`);
     this.name = 'CassetteMiss';
     this.kind = 'cassette_miss';
   }

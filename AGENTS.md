@@ -6,9 +6,13 @@ How to use and change this library without making its numbers lie.
 
 - A suite is a module that exports `defineSuite({ name, targets, cases, judge })`. A target is a function
   `(input, { trace, signal, rep }) => output`; record tool calls on `trace` (`trace.tool`,
-  `trace.anthropicMessage`, `trace.agentSdkMessage`) so tool checks and costs work.
+  `trace.anthropicMessage`, `trace.agentSdkMessage`) so tool checks work. The helpers read Claude responses;
+  with another model, call `trace.tool` yourself and judge with `judges.custom`.
 - `crashtest run <suite.js>` replays recorded answers by default. A case with no recording is an **error**
-  (`cassette_miss`), never a model call. Record with `--record`; call without recording with `--live`.
+  (`cassette_miss`), never a model call. Record with `--record` (or only what is missing with
+  `--record-missing`); call without recording with `--live`.
+- A replay grades the recorded answers again and gives the same result every time. It measures nothing new:
+  to know whether a change to the agent helped, record it.
 - Statuses: `pass`, `fail`, `forbidden` (a check marked forbidden failed: it fails the gate by default),
   `abstain` (the target declined where an answer was expected: kept apart from wrong answers), `error` (the attempt could not be
   graded: timeout, truncated, wrong model, no answer, judge failure). Errors are left out of the pass rate
@@ -30,8 +34,13 @@ How to use and change this library without making its numbers lie.
   from sorted keys, so key order never decides whether a recording is found.
 - **An error is never a fail.** An attempt that could not be graded gets `status: 'error'` with an
   `error.kind`; summaries leave it out of the pass rate.
-- **Judge cost is reported apart** from the target's cost, and judge calls are cached by the hash of their
-  full request, so a replay costs nothing.
+- **No cost or token score.** Reports measure quality (pass, fail, forbidden, abstain, error) and latency.
+  Cost and token counts change with the model, so neither is summed into a number that compares versions;
+  each attempt's output keeps its usage as recorded, as raw data.
+- **Judge calls go through the cassette too**, keyed by the hash of their full request, so a replay calls
+  no judge.
+- **A misspelled option is an error.** The CLI refuses options it does not know (exit 2), so a typo in a
+  gate flag cannot switch a rule off.
 - **Everything in a report is untrusted text.** The HTML report builds the page with text nodes only; the
   data goes in a `<script type="application/json">` with `<` and line separators escaped. Only `intro`, which
   the caller writes, is HTML.
@@ -54,7 +63,7 @@ How to use and change this library without making its numbers lie.
 | `src/judge.js` | The judge prompt, the verdict schema, and judges for the Messages API and the Agent SDK. |
 | `src/runner.js` | `runSuite`: cassette, retries, timeouts, statuses, the run file. `gradeOutput` grades one answer. |
 | `src/cassette.js` | Record and replay of target and judge calls, keyed by hash. |
-| `src/output.js` | `Trace` and the normalized output: text, data, tool calls, usage, cost. |
+| `src/output.js` | `Trace` and the normalized output: text, data, tool calls, usage, model. |
 | `src/lock.js` | Fingerprints of reviewed expectations. |
 | `src/compare.js`, `src/gate.js` | Run against run, with confidence intervals; the CI gate. |
 | `src/doctor.js`, `src/calibrate.js` | Checks of the grading itself. |

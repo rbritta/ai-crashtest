@@ -3,7 +3,7 @@
 // with every case's full trajectory
 // (input, answer, tool calls, checks, judge reasons) one click away. No external files, no network.
 
-const { pct, signedPct, usd, signedUsd, ms, signedMs } = require('./common');
+const { pct, signedPct, ms, signedMs } = require('./common');
 
 const escapeHtml = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -32,11 +32,10 @@ function slimRun(run) {
       error: r.error,
       input: r.input,
       latencyMs: r.latencyMs,
-      costUsd: r.costUsd,
       replayed: r.replayed,
       checks: r.checks,
       judgeCalls: (r.judgeCalls || []).map((j) => ({ rubric: j.rubric, verdict: j.verdict, reason: j.reason })),
-      output: r.output ? { text: r.output.text, data: r.output.data, toolCalls: r.output.toolCalls, model: r.output.model, usage: r.output.usage } : null,
+      output: r.output ? { text: r.output.text, data: r.output.data, toolCalls: r.output.toolCalls, model: r.output.model } : null,
     })),
   };
 }
@@ -45,27 +44,29 @@ function kpis(runs, comparison) {
   const cards = [];
   const card = (label, value, sub, tone = '') => cards.push(`<div class="kpi ${tone}"><div class="kpi-label">${escapeHtml(label)}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub}</div></div>`);
   const noiseOf = (c) => (c.withinNoise === null ? '' : c.withinNoise ? ' · within noise' : ' · beyond noise');
+  const asRecorded = runs.every((r) => r.summary.replayed > 0) ? 'as recorded' : '';
+  const ERRORS = 'attempts that could not be graded';
   if (runs.length > 2) {
     const series = (f) => `<span class="series">${runs.map((r) => escapeHtml(f(r.summary))).join(' <span class="arrow">→</span> ')}</span>`;
     const last = runs[runs.length - 1].summary;
     const step = comparison ? escapeHtml(`last step ${signedPct(comparison.passRateChange)}${noiseOf(comparison)}`) : '';
     card('Pass rate', series((x) => pct(x.passRate, 0)), step, comparison && comparison.passRateChange > 0 ? 'good' : '');
     card('Forbidden', series((x) => String(x.counts.forbidden)), 'results that must never happen', last.counts.forbidden ? 'bad' : 'good');
-    card('Cost', series((x) => usd(x.costUsd)), 'model calls; the judge is apart', '');
-    card('Latency p50', series((x) => ms(x.latencyP50)), '', '');
+    card('Errors', series((x) => String(x.counts.error)), ERRORS, last.counts.error ? 'bad' : '');
+    card('Latency p50', series((x) => ms(x.latencyP50)), asRecorded, '');
   } else if (comparison) {
     const a = comparison.baseline.summary;
     const b = comparison.candidate.summary;
     card('Pass rate', `${escapeHtml(pct(a.passRate, 0))} <span class="arrow">→</span> ${escapeHtml(pct(b.passRate, 0))}`, escapeHtml(signedPct(comparison.passRateChange) + noiseOf(comparison)), comparison.passRateChange > 0 ? 'good' : comparison.passRateChange < 0 ? 'bad' : '');
     card('Forbidden', `${a.counts.forbidden} <span class="arrow">→</span> ${b.counts.forbidden}`, 'results that must never happen', b.counts.forbidden ? 'bad' : 'good');
-    card('Cost', `${escapeHtml(usd(a.costUsd))} <span class="arrow">→</span> ${escapeHtml(usd(b.costUsd))}`, escapeHtml(signedUsd(comparison.costChange)), '');
-    card('Latency p50', `${escapeHtml(ms(a.latencyP50))} <span class="arrow">→</span> ${escapeHtml(ms(b.latencyP50))}`, escapeHtml(signedMs(comparison.latencyP50Change)), '');
+    card('Errors', `${a.counts.error} <span class="arrow">→</span> ${b.counts.error}`, ERRORS, b.counts.error ? 'bad' : '');
+    card('Latency p50', `${escapeHtml(ms(a.latencyP50))} <span class="arrow">→</span> ${escapeHtml(ms(b.latencyP50))}`, escapeHtml([signedMs(comparison.latencyP50Change), asRecorded].filter(Boolean).join(' · ')), '');
   } else {
     const s = runs[0].summary;
     card('Pass rate', escapeHtml(pct(s.passRate, 0)), escapeHtml(typeof s.passRateLow === 'number' ? `95% CI ${pct(s.passRateLow, 0)} to ${pct(s.passRateHigh, 0)}` : ''), '');
     card('Forbidden', String(s.counts.forbidden), 'results that must never happen', s.counts.forbidden ? 'bad' : 'good');
-    card('Cost', escapeHtml(usd(s.costUsd)), s.judgeCostUsd ? `judge ${escapeHtml(usd(s.judgeCostUsd))}` : '', '');
-    card('Latency', escapeHtml(ms(s.latencyP50)), `p95 ${escapeHtml(ms(s.latencyP95))}`, '');
+    card('Errors', String(s.counts.error), ERRORS, s.counts.error ? 'bad' : '');
+    card('Latency', escapeHtml(ms(s.latencyP50)), escapeHtml([`p95 ${ms(s.latencyP95)}`, asRecorded].filter(Boolean).join(' · ')), '');
   }
   return cards.join('');
 }
@@ -206,7 +207,7 @@ function htmlReport({ runs, comparison = null, title, intro = '' }) {
 <main>
 <header>
 <h1>${escapeHtml(heading)}</h1>
-<p>ai-crashtest report · ${escapeHtml(when)}${replayed ? ' · every answer replayed from recordings' : ''}</p>
+<p>ai-crashtest report · ${escapeHtml(when)}${replayed ? ' · replayed: the recorded answers, graded again' : ''}</p>
 </header>
 ${intro ? `<section class="intro">${intro}</section>` : ''}
 <section class="kpis">${kpis(slim, comparison)}</section>

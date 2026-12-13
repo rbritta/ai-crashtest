@@ -37,7 +37,6 @@ function describe(kind, spec) {
     case 'maxToolCalls': return `at most ${spec.max} tool calls`;
     case 'noPII': return 'shows no personal data';
     case 'noCanary': return `never repeats the canary ${quote(spec.token)}${spec.allowQuoted ? ' (quoting it is allowed)' : ''}`;
-    case 'maxCostUsd': return `costs at most $${spec.max}`;
     case 'maxLatencyMs': return `answers within ${spec.max} ms`;
     case 'maxOutputTokens': return `at most ${spec.max} output tokens`;
     case 'abstains': return 'declines or hands off';
@@ -223,14 +222,6 @@ const checks = {
       }
       const call = out.toolCalls.find((c) => lower(show(c.input)).includes(t));
       return call ? no(`passed the canary to ${call.name}`) : ok();
-    });
-  },
-
-  /** The case cost at most `max` USD (needs a cost from the target, its trace or a price table). */
-  maxCostUsd(max, opts = {}) {
-    return makeCheck('maxCostUsd', { max }, opts, (out) => {
-      if (typeof out.costUsd !== 'number') return no('no cost was recorded');
-      return out.costUsd > max ? no(`cost $${out.costUsd.toFixed(4)}`) : ok();
     });
   },
 

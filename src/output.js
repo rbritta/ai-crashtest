@@ -24,36 +24,17 @@ function readUsage(usage) {
 }
 
 /**
- * Cost in USD from token counts and a price table in USD per million tokens:
- * `{ [model]: { input, output, cacheRead?, cacheWrite? } }`. Null when the model has no price.
- */
-function priceOf(usage, model, pricing) {
-  const p = pricing && model ? pricing[model] : null;
-  if (!p) return null;
-  const u = readUsage(usage);
-  const perToken = (rate) => (rate || 0) / 1e6;
-  return (
-    u.inputTokens * perToken(p.input) +
-    u.outputTokens * perToken(p.output) +
-    u.cacheReadTokens * perToken(p.cacheRead ?? p.input) +
-    u.cacheWriteTokens * perToken(p.cacheWrite ?? p.input)
-  );
-}
-
-/**
- * What a target records while it runs: tool calls, model calls, tokens and cost. A target gets one in
+ * What a target records while it runs: tool calls, model calls and tokens. A target gets one in
  * `ctx.trace`; whatever it records is merged into the output, so the checks can look at the trajectory
  * (which tools ran, with what input) and not only at the final text.
  */
 class Trace {
-  constructor({ pricing } = {}) {
-    this.pricing = pricing || null;
+  constructor() {
     this.toolCalls = [];
     this.calls = [];
     this.byId = new Map();
     this.text = null;
     this.stopReason = null;
-    this.costUsd = null;
     this.model = null;
     this.abstained = undefined;
     this.data = undefined;
@@ -77,11 +58,9 @@ class Trace {
     if (isError) call.isError = true;
   }
 
-  /** One model call: its usage and, when known, its model, cost and latency. */
-  modelCall({ model, usage, costUsd, latencyMs } = {}) {
-    const u = readUsage(usage);
-    const cost = costUsd ?? priceOf(u, model, this.pricing);
-    this.calls.push({ model: model || null, usage: u, costUsd: cost ?? null, latencyMs: latencyMs ?? null });
+  /** One model call: its usage and, when known, its model and latency. */
+  modelCall({ model, usage, latencyMs } = {}) {
+    this.calls.push({ model: model || null, usage: readUsage(usage), latencyMs: latencyMs ?? null });
     if (model) this.model = model;
   }
 
@@ -103,7 +82,7 @@ class Trace {
 
   /**
    * Records a message from a Claude Agent SDK `query()` stream: tool calls in assistant messages, their
-   * results in user messages, and the usage, cost and final text of the result message.
+   * results in user messages, and the usage and final text of the result message.
    */
   agentSdkMessage(message) {
     if (!message || typeof message !== 'object') return;
@@ -121,10 +100,8 @@ class Trace {
       this.modelCall({
         model: models.length === 1 ? models[0] : this.model,
         usage: message.usage,
-        costUsd: message.total_cost_usd,
         latencyMs: message.duration_api_ms,
       });
-      this.costUsd = typeof message.total_cost_usd === 'number' ? message.total_cost_usd : this.costUsd;
       if (typeof message.result === 'string') this.text = message.result;
       if (message.structured_output !== undefined) this.data = message.structured_output;
       this.stopReason = message.stop_reason ?? message.subtype ?? this.stopReason;
@@ -145,20 +122,18 @@ function toolResultText(content) {
 
 /**
  * Turns whatever a target returned, plus its trace, into the output shape the checks read:
- * `{ text, data, toolCalls, usage, costUsd, model, stopReason, abstained, calls }`.
+ * `{ text, data, toolCalls, usage, model, stopReason, abstained, calls }`.
  */
 function normalizeOutput(raw, trace) {
   const t = trace || new Trace();
   const out = typeof raw === 'string' ? { text: raw } : raw && typeof raw === 'object' ? { ...raw } : {};
   const calls = [...t.calls, ...(Array.isArray(out.calls) ? out.calls : [])];
   const usage = out.usage ? readUsage(out.usage) : calls.reduce((acc, c) => addUsage(acc, c.usage), { ...EMPTY_USAGE });
-  const callCost = calls.some((c) => typeof c.costUsd === 'number') ? calls.reduce((acc, c) => acc + (c.costUsd || 0), 0) : null;
   return {
     text: typeof out.text === 'string' ? out.text : typeof t.text === 'string' ? t.text : '',
     data: out.data !== undefined ? out.data : t.data,
     toolCalls: [...t.toolCalls, ...(Array.isArray(out.toolCalls) ? out.toolCalls : [])],
     usage,
-    costUsd: typeof out.costUsd === 'number' ? out.costUsd : typeof t.costUsd === 'number' ? t.costUsd : callCost,
     model: out.model || t.model || null,
     stopReason: out.stopReason || t.stopReason || null,
     abstained: out.abstained ?? t.abstained,
@@ -166,4 +141,4 @@ function normalizeOutput(raw, trace) {
   };
 }
 
-module.exports = { Trace, normalizeOutput, readUsage, addUsage, priceOf, EMPTY_USAGE, stripMcpPrefix };
+module.exports = { Trace, normalizeOutput, readUsage, addUsage, EMPTY_USAGE, stripMcpPrefix };

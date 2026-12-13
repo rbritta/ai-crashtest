@@ -1,7 +1,7 @@
 'use strict';
 // The terminal report.
 
-const { pct, signedPct, usd, signedUsd, ms, signedMs, int, interval, why, byStatus } = require('./common');
+const { pct, signedPct, ms, signedMs, interval, why, byStatus } = require('./common');
 
 function painter(color) {
   const wrap = (code) => (s) => (color ? `\u001b[${code}m${s}\u001b[0m` : String(s));
@@ -19,9 +19,7 @@ function runText(run, { color = false, gate } = {}) {
   const counts = ['pass', 'fail', 'forbidden', 'abstain', 'error'].map((k) => p[STATUS_COLOR[k]](`${k} ${s.counts[k]}`)).join('  ');
   lines.push(`  ${counts}   ${p.dim(`${s.attempts} attempts, ${s.cases} cases${s.skipped ? `, ${s.skipped} skipped` : ''}`)}`);
   lines.push(`  pass rate ${p.bold(pct(s.passRate))}  ${p.dim(interval(s))}`);
-  lines.push(
-    `  cost ${usd(s.costUsd)}${s.judgeCostUsd ? ` + judge ${usd(s.judgeCostUsd)}` : ''} · tokens in ${int(s.usage.inputTokens)} out ${int(s.usage.outputTokens)} · latency p50 ${ms(s.latencyP50)} p95 ${ms(s.latencyP95)}`,
-  );
+  lines.push(`  latency p50 ${ms(s.latencyP50)} p95 ${ms(s.latencyP95)}${s.replayed ? p.dim(' (as recorded)') : ''}`);
   if (s.flaky.length) lines.push(p.yellow(`  flaky (passed in some repeats only): ${s.flaky.join(', ')}`));
   const bad = run.results.filter((r) => r.status !== 'pass').sort(byStatus);
   let current = null;
@@ -61,7 +59,6 @@ function compareText(cmp, { color = false, gate } = {}) {
   lines.push(row('pass rate', pct(a.passRate), pct(b.passRate), signedPct(cmp.passRateChange) + noise));
   lines.push(row('forbidden', a.counts.forbidden, b.counts.forbidden, cmp.forbiddenChange > 0 ? p.magenta(`+${cmp.forbiddenChange}`) : String(cmp.forbiddenChange)));
   lines.push(row('errors', a.counts.error, b.counts.error, String(cmp.errorChange)));
-  lines.push(row('cost', usd(a.costUsd), usd(b.costUsd), signedUsd(cmp.costChange)));
   lines.push(row('latency p50', ms(a.latencyP50), ms(b.latencyP50), signedMs(cmp.latencyP50Change)));
   lines.push(row('latency p95', ms(a.latencyP95), ms(b.latencyP95), signedMs(cmp.latencyP95Change)));
   if (cmp.transitions.length) {
@@ -82,7 +79,7 @@ function doctorText(report, { color = false } = {}) {
   const lines = [p.bold(`ai-crashtest doctor · ${report.suite}`)];
   lines.push(`  ${report.cases} cases, ${report.withReference} with a reference answer`);
   for (const f of report.findings) lines.push(`  ${f.level === 'error' ? p.red('error  ') : p.yellow('warning')} ${f.caseId}  ${f.message}`);
-  if (report.judgeSkipped) lines.push(p.dim(`  ${report.judgeSkipped} judge check(s) not verified: no recording (run with --record to call the judge)`));
+  if (report.judgeSkipped) lines.push(p.dim(`  ${report.judgeSkipped} judge check(s) not verified: no recording (run with --record-missing to call the judge)`));
   lines.push(report.ok ? p.green('  graders look sound') : p.red(`  ${report.errors} problem(s) to fix before trusting the scores`));
   return lines.join('\n');
 }

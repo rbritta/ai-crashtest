@@ -56,12 +56,16 @@ Run options:
 Gate (run and compare):
   forbidden results and errored attempts fail by default
   --allow-forbidden  --max-forbidden <n>  --max-errors <n>
-  --min-pass-rate <0..1>  --max-drop <0..1>  --max-cost-increase <0..1>  --no-regressions
+  --min-pass-rate <0..1>  --max-drop <0..1>  --no-regressions
 
-Replay is the default: nothing calls a model unless you pass --record or --live.
+Replay is the default: nothing calls a model unless you pass --record, --record-missing or --live.
+A replay grades the recorded answers again, so it gives the same result every time; only a new
+recording measures a new version of the agent.
 `;
 
 const FLAGS = new Set(['record', 'record-missing', 'live', 'json', 'include-unconfirmed', 'strict-lock', 'no-lock', 'prune', 'no-save', 'allow-forbidden', 'no-regressions', 'no-color', 'check', 'help', 'version']);
+// Options that take a value. Anything else is refused: a misspelled gate flag must not switch a rule off.
+const VALUES = new Set(['target', 'label', 'mode', 'repeat', 'concurrency', 'only', 'tags', 'baseline', 'out', 'md', 'html', 'title', 'max-forbidden', 'max-errors', 'min-pass-rate', 'max-drop', 'n', 'seed', 'by']);
 
 function parseArgs(argv) {
   const positional = [];
@@ -72,6 +76,7 @@ function parseArgs(argv) {
     else if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq > 0 ? a.slice(2, eq) : a.slice(2);
+      if (!FLAGS.has(name) && !VALUES.has(name)) throw new ConfigError(`unknown option --${name}; see crashtest --help`);
       if (FLAGS.has(name)) opts[name] = true;
       else if (eq > 0) opts[name] = a.slice(eq + 1);
       else {
@@ -97,7 +102,6 @@ function gateRules(o) {
     maxErrors: num(o['max-errors'], 'max-errors'),
     minPassRate: num(o['min-pass-rate'], 'min-pass-rate'),
     maxDrop: num(o['max-drop'], 'max-drop'),
-    maxCostIncrease: num(o['max-cost-increase'], 'max-cost-increase'),
     noRegressions: o['no-regressions'] || undefined,
   };
 }

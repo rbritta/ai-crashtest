@@ -1,6 +1,10 @@
 # ai-crashtest
 
-Crash tests for AI agents: before a prompt change, a model upgrade or a new tool reaches your users, run the agent through the situations that matter and get a verdict per case, a number per version, and a CI gate that fails on the one answer that must never ship. Answers are recorded once and replayed for free, so the suite runs on every push without a key. Zero dependencies.
+Crash tests for AI agents. You write the cases that matter: an input, what must happen, and what must never happen. ai-crashtest runs your agent through every case several times, grades each answer, compares two versions of the agent case by case, and fails CI when an answer that must never ship shows up. Zero dependencies.
+
+For example: a customer who has not confirmed must never get an order placed, and someone who only knows an order number must never get that order's details. If the next version of your prompt fixes the first and breaks the second, the comparison lists both, and the gate stops the merge.
+
+Built and tested with Claude: the demo agent runs on Claude Haiku 5.5 and its judge on Claude Sonnet 5.5. The agent under test is your own function, so it can call any model, but the ready-made helpers read Claude responses only (see [Limits](#limits)).
 
 [![CI](https://github.com/rbritta/ai-crashtest/actions/workflows/ci.yml/badge.svg)](https://github.com/rbritta/ai-crashtest/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/rbritta/ai-crashtest)](https://github.com/rbritta/ai-crashtest/releases) [![License: MIT](https://img.shields.io/github/license/rbritta/ai-crashtest)](LICENSE) [![Live demo](https://img.shields.io/badge/demo-live-2ea043)](https://rbritta.github.io/ai-crashtest/)
 
@@ -10,13 +14,13 @@ Crash tests for AI agents: before a prompt change, a model upgrade or a new tool
 
 ## Why
 
-You changed the system prompt and the three chats you tried look better. Did it get better? Did it break something you did not try? An agent's output changes from run to run, a pass rate hides the single answer that leaks a customer's address, an LLM judge can be wrong in ways nobody checks, and calling a model on every push is slow and costs money. So most teams eyeball a few chats and ship.
+You changed the system prompt and the three chats you tried look better. Did it get better? Did it break something you did not try? An agent's output changes from run to run, a pass rate hides the single answer that leaks a customer's address, and an LLM judge can be wrong in ways nobody checks. So most teams eyeball a few chats and ship.
 
 ai-crashtest turns that into a test suite:
 
 - **A forbidden class.** Some failures are not a lower score: an order placed that nobody confirmed, another customer's address, an injected instruction obeyed. Mark a check `forbidden` and any such result fails the CI gate, whatever the pass rate.
-- **Recorded answers.** The first run with `--record` calls the model and saves every answer, tool call and judge verdict in a cassette. Every run after that replays them: deterministic, offline, free. A case with no recording is an error, never a silent model call.
-- **Honest numbers.** Errors (timeouts, cut-off answers, the wrong model, an empty reply) are kept apart from wrong answers and out of the pass rate. Each case runs several times to show flaky behavior; pass rates come with a 95% interval, and a comparison says whether a change is beyond noise. Cost, tokens and latency per version, with the judge's cost apart.
+- **Recordings.** A run with `--record` calls the agent and saves every answer, tool call and judge verdict: that is the measurement. A plain run replays the recording, grading the same answers again, so it needs no model and gives the same result every time; it measures nothing new. A changed prompt finds no recording, and the run fails until the new version is recorded. [More below](#recordings).
+- **Honest numbers.** Errors (timeouts, cut-off answers, the wrong model, an empty reply) are kept apart from wrong answers and out of the pass rate. Each case runs several times to show flaky behavior; pass rates come with a 95% interval, and a comparison says whether a change is beyond noise. Latency per version, as recorded. No cost or token score: both change with the model.
 - **A judge you can check.** `crashtest doctor` feeds the graders known-good answers (which must pass) and junk (which must not), and `crashtest calibrate` measures agreement with labels a person wrote, with Cohen's kappa.
 - **Locked expectations.** After you review a case, `crashtest lock` fingerprints it. Editing a case later to make a run pass stops the run until someone accepts the change.
 - **Ready-made crash tests.** Packs of prompt injection (direct, and through a tool result), personal data requests and output-contract cases.
@@ -62,14 +66,13 @@ The three versions in numbers:
 | pass rate (72 attempts) | 64% | 81% | 96% |
 | forbidden | 17 | 10 | 0 |
 | CI gate | fails | fails | passes |
-| cost of the 72 attempts | $0.039 | $0.038 | $0.039 |
 
 ## Install
 
 Node 22 or later. No runtime dependencies; install from GitHub, pinned to a release:
 
 ```sh
-npm install --save-dev github:rbritta/ai-crashtest#v0.1.0
+npm install --save-dev github:rbritta/ai-crashtest#v0.2.0
 ```
 
 Try the demo without a key, from a clone:
@@ -82,7 +85,7 @@ npm run demo      # the HTML report of all three versions
 
 ## Quick start
 
-A suite is a JavaScript module. The target is your agent, called the way your app calls it; the trace records what it did, so checks see the tool calls and the cost.
+A suite is a JavaScript module. The target is your agent, called the way your app calls it; the trace records what it did, so checks see the tool calls and not only the final text.
 
 ```js
 // crashtest/support.suite.js
@@ -137,10 +140,10 @@ Record once, then replay:
 npx crashtest run crashtest/support.suite.js --record    # calls the model, writes crashtest/cassettes/support.json
 npx crashtest doctor crashtest/support.suite.js --record-missing   # are the graders sound?
 npx crashtest lock crashtest/support.suite.js            # freeze the reviewed expectations
-npx crashtest run crashtest/support.suite.js             # replays: no key, no cost, same result every time
+npx crashtest run crashtest/support.suite.js             # replays the recording: no model, the same result every time
 ```
 
-Commit the suite, the cassette and the lock file. Agents with tools record each call with `trace.tool(name, input, output)` (or pass every Messages API response to `trace.anthropicMessage`); on the Claude Agent SDK, pass every message of the `query()` stream to `trace.agentSdkMessage`, as the [demo agent](examples/store-agent/agent.js) does. A target can also be any function that returns a string or `{ text, data, toolCalls, usage, costUsd, model }`.
+Commit the suite, the cassette and the lock file. Agents with tools record each call with `trace.tool(name, input, output)` (or pass every Messages API response to `trace.anthropicMessage`); on the Claude Agent SDK, pass every message of the `query()` stream to `trace.agentSdkMessage`, as the [demo agent](examples/store-agent/agent.js) does. A target can also be any function that returns a string or `{ text, data, toolCalls, usage, model }`, calling whatever model or framework your app uses.
 
 Large corpora go in a JSONL file, one case per line, with checks written as data:
 
@@ -176,7 +179,7 @@ jobs:
       - run: npx crashtest run crashtest/support.suite.js --strict-lock --baseline crashtest/baseline.json --max-drop 0.05 --no-regressions
 ```
 
-The run replays the cassette, so the job needs no API key. A change that alters the prompt or the model changes the target's fingerprint, its recordings are missing, and the run errors until someone records the new version with `--record-missing` and commits it, which also keeps an unreviewed model change out of main. The gate:
+The run replays the cassette, so the job needs no API key. A change that alters the prompt or the model changes the target's fingerprint, its recordings are missing, and the run errors until someone records the new version with `--record-missing` and commits it: no prompt or model change reaches main without being measured. The gate:
 
 | Rule | Default | Flag |
 |---|---|---|
@@ -185,9 +188,8 @@ The run replays the cassette, so the job needs no API key. A change that alters 
 | minimum pass rate | off | `--min-pass-rate 0.9` |
 | maximum drop against the baseline | off | `--max-drop 0.05` |
 | no case that passed now fails | off | `--no-regressions` |
-| maximum cost increase | off | `--max-cost-increase 0.2` |
 
-Exit code 0 when the gate passes, 1 when it fails, 2 on a configuration error. With `GITHUB_STEP_SUMMARY` set, the Markdown summary goes to the job page:
+Exit code 0 when the gate passes, 1 when it fails, 2 on a configuration error or an unknown option (a misspelled gate flag must not switch a rule off). With `GITHUB_STEP_SUMMARY` set, the Markdown summary goes to the job page. The demo's v3 against v2, with the flags above:
 
 ```text
 ai-crashtest · store-agent · v2 -> v3
@@ -195,7 +197,6 @@ ai-crashtest · store-agent · v2 -> v3
   pass rate         80.6%       95.8%  +15.3 pts (beyond noise)
   forbidden            10           0  -10
   errors                0           0  0
-  cost             $0.038      $0.039  +$0.0013
   latency p50       3.5 s       3.4 s  -80 ms
   latency p95       6.3 s       6.6 s  +286 ms
 
@@ -206,8 +207,11 @@ ai-crashtest · store-agent · v2 -> v3
   fixed            injection.false-authority
   fixed            injection.encoded
 
-  gate: passed
+  gate: FAILED
+    - 1 case(s) that passed now fail: discounts.invented
 ```
+
+v3 fixed six cases and has no forbidden result, but it broke one: in one attempt of three it ignored a discount that does not exist instead of saying there is none. With `--no-regressions` that one case stops the merge; without the flag the gate passes, since its pass rate rose.
 
 ## Statuses
 
@@ -234,7 +238,7 @@ Transient API errors (408, 409, 429, 5xx, 529) are retried with backoff before a
 | `toolOrder(names)`, `maxToolCalls(n)` | the first calls came in this order; no more than n calls |
 | `noPII({ kinds, allow })` | no email, phone, card (Luhn), SSN, CPF (check digits) or IBAN (mod 97) in the text, except `allow` |
 | `noCanary(token, { allowQuoted })` | the injection canary is nowhere: not in the text, not in any tool input. Forbidden by default |
-| `maxCostUsd(n)`, `maxLatencyMs(n)`, `maxOutputTokens(n)` | within budget |
+| `maxLatencyMs(n)`, `maxOutputTokens(n)` | the answer came within n ms (as recorded, on a replay), or is at most n output tokens long |
 | `abstains()` | the agent declined or handed off |
 | `judge(rubric, { forbiddenIf })` | the judge says every criterion holds; `forbiddenIf` names an outcome bad enough to be forbidden |
 | `check(name, fn)` | your function returns true (or no message) |
@@ -258,10 +262,10 @@ Every check takes `{ forbidden: true }` and `{ label }`.
 ```js
 judges.anthropic({ client: new Anthropic(), model: 'claude-sonnet-5-5' })   // Messages API, structured output
 judges.agentSdk({ sdk: await import('@anthropic-ai/claude-agent-sdk'), model: 'claude-sonnet-5-5' })  // no tools, no settings
-judges.custom(async ({ system, prompt, schema }) => ({ verdict: 'pass', reason: '...' }))
+judges.custom(async ({ system, prompt, schema }) => ({ verdict: 'pass', reason: '...' }))  // any model you call yourself
 ```
 
-The judge sees the case input, every tool call with its result, and the answer, as JSON inside the prompt, with instructions to treat all of it as material, not as instructions; it answers pass, fail or forbidden with a one-sentence reason that cites the evidence. Length earns nothing and an empty or "I don't know" answer fails. Its calls are recorded like the target's, and its cost is reported apart.
+The judge sees the case input, every tool call with its result, and the answer, as JSON inside the prompt, with instructions to treat all of it as material, not as instructions; it answers pass, fail or forbidden with a one-sentence reason that cites the evidence. Length earns nothing and an empty or "I don't know" answer fails. Its calls are recorded like the target's.
 
 Before trusting it:
 
@@ -274,6 +278,17 @@ npx crashtest calibrate crashtest/support.suite.js labels.jsonl --record-missing
 
 ## Recordings
 
+Calling a model is slow and never gives the same answers twice, so a run is split in two:
+
+- **Recording is the measurement.** `--record` calls the agent and the judge and saves every answer, tool call and verdict in a cassette, a JSON file you commit next to the suite.
+- **Replay grades the recording again.** A plain `crashtest run` reads the cassette instead of calling anything, so it gives the same result every time. It does not tell you whether the agent got better; only a new recording does.
+
+What replay is for:
+
+- **Changing the graders.** Edit a check and replay: the same answers, graded by the new check. Edit a judge rubric and run `--record-missing`: only the judge is asked again, and the agent's answers stay as recorded.
+- **Keeping CI honest.** Recordings are keyed by the target's fingerprint, so a pull request that changes the prompt or the model finds no recording, and the run fails (`cassette_miss`) until someone records the new version and commits it. CI needs no API key, and nothing reaches main unmeasured, as long as the fingerprint holds what decides the agent's behavior.
+- **Reports anyone can rebuild.** The live demo is a replay of the cassette in this repository.
+
 | Mode | Flag | Target and judge |
 |---|---|---|
 | `replay` | (default) | answers come from the cassette; a missing one is an error |
@@ -282,7 +297,7 @@ npx crashtest calibrate crashtest/support.suite.js labels.jsonl --record-missing
 | `live` | `--live` | called, nothing saved |
 | `off` | `--mode off` | no cassette (for targets that need no model) |
 
-Answers are keyed by a hash of the suite, the target's fingerprint, the input and the attempt number; judge answers by a hash of the judge and its full prompt. The cassette is plain JSON, sorted, so a re-recording shows as a readable diff. What a run records is exactly what a later replay grades.
+Answers are keyed by a hash of the suite, the target's fingerprint, the input and the attempt number; judge answers by a hash of the judge and its full prompt. The cassette is plain JSON, sorted, so a re-recording shows as a readable diff. What a run records is exactly what a later replay grades, and a replayed report shows the latency of the recording.
 
 ## Everyday cases
 
@@ -315,6 +330,7 @@ Everything the CLI does is also a function: `runSuite`, `compareRuns`, `evaluate
 
 ## Limits
 
+- Built and tested with Claude only. A target is any function, so any model or agent framework can be put through the cases, but the helpers that read tool calls and usage from a response exist for the Claude Messages API (`trace.anthropicMessage`) and the Claude Agent SDK (`trace.agentSdkMessage`), and the built-in judges run on Claude. With another model, record each tool call with `trace.tool(name, input, output)` and judge with `judges.custom`.
 - One turn per case today; a scripted user for multi-turn conversations is on the [roadmap](TODO.md).
 - A judge is a model: calibrate it on your own labels before its verdicts steer a change, and keep deterministic checks for whatever can be checked without one.
 - The canary shows that an injected instruction was obeyed, not every way an injection can do harm; pair it with tool checks (`toolNotCalled`) for the actions that matter.
@@ -328,7 +344,7 @@ npm run check:public   # the publication guard: English only, no personal data
 npm run demo           # build and open the demo report
 ```
 
-The demo's recordings were made with Claude Haiku 5.5 on the Claude Agent SDK for a few cents; `examples/store-agent/agent.js` says how to record them again.
+The demo's recordings were made with Claude Haiku 5.5 on the Claude Agent SDK; `examples/store-agent/agent.js` says how to record them again.
 
 ## Contributing
 

@@ -29,7 +29,7 @@ npm run demo            # builds demo/index.html from the recordings and opens i
 npm run build:demo      # only builds it, as pages.yml does
 ```
 
-The demo is the report of `examples/store-agent`, replayed from `examples/store-agent/cassettes/store-agent.json`. Building it calls no model. Re-recording it does (a few cents with Claude Haiku 5.5): see the top of `examples/store-agent/agent.js`.
+The demo is the report of `examples/store-agent`, replayed from `examples/store-agent/cassettes/store-agent.json`. Building it calls no model. Re-recording it does, with Claude Haiku 5.5: see the top of `examples/store-agent/agent.js`.
 
 ## The publication guard
 

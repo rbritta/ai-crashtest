@@ -6,15 +6,18 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { Trace, normalizeOutput, addUsage, EMPTY_USAGE } = require('./output');
+const { Trace, normalizeOutput } = require('./output');
 const { Cassette } = require('./cassette');
 const { resolveCases, targetId } = require('./suite');
 const { checkLock } = require('./lock');
 const { JUDGE_SYSTEM, VERDICT_SCHEMA, judgePrompt, parseVerdict } = require('./judge');
-const { hash, pool, withTimeout, retry, percentile, sum } = require('./util');
+const { hash, pool, withTimeout, retry, percentile } = require('./util');
 const { wilson } = require('./stats');
 
 const STATUSES = ['pass', 'fail', 'forbidden', 'abstain', 'error'];
+// Run file format. 2 dropped the cost fields and the token totals of version 1, which still loads: its
+// extra fields are ignored.
+const RUN_VERSION = 2;
 const TRUNCATED = new Set(['max_tokens', 'error_max_turns', 'model_context_window_exceeded']);
 
 class ConfigError extends Error {
@@ -103,7 +106,7 @@ async function runSuite(suite, opts = {}) {
 
   const run = {
     format: 'ai-crashtest-run',
-    version: 1,
+    version: RUN_VERSION,
     suite: suite.name,
     label: opts.label || target.name,
     target: { name: target.name, id: tid, description: target.description || '' },
@@ -129,7 +132,7 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
   let recorded;
   try {
     const call = async () => {
-      const trace = new Trace({ pricing: suite.pricing });
+      const trace = new Trace();
       const t0 = performance.now();
       const { value, attempts } = await retry(
         () => withTimeout(suite.timeoutMs, (signal) => target.run(c.input, { trace, signal, caseId: c.id, rep, tags: c.tags })),
@@ -144,11 +147,11 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
       recorded = { ...(await call()), replayed: false };
     }
   } catch (err) {
-    return { ...base, status: 'error', error: errorRecord(err), checks: [], attempts: err.attempts || 1, latencyMs: null, costUsd: null, judgeCostUsd: 0 };
+    return { ...base, status: 'error', error: errorRecord(err), checks: [], attempts: err.attempts || 1, latencyMs: null };
   }
 
   const { output, latencyMs, attempts, replayed } = recorded;
-  const result = { ...base, output, latencyMs, attempts, replayed, costUsd: output.costUsd, judgeCostUsd: 0, checks: [], judgeCalls: [] };
+  const result = { ...base, output, latencyMs, attempts, replayed, checks: [], judgeCalls: [] };
   if (output.stopReason && TRUNCATED.has(output.stopReason)) {
     return { ...result, status: 'error', error: { kind: 'truncated', message: `the answer was cut off (${output.stopReason})` } };
   }
@@ -166,11 +169,11 @@ async function runOne({ suite, target, tid, cassette, mode, c, rep, retries }) {
 
 /**
  * Grades one output of one case: the abstain rule, every check and, for judge checks, the judge (through
- * the cassette). Resolves to `{ status, checks, judgeCalls, judgeCostUsd, abstained, error? }`.
+ * the cassette). Resolves to `{ status, checks, judgeCalls, abstained, error? }`.
  */
 async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep = 1, retries = suite.retries ?? 3 }) {
   const judge = suite.judge || null;
-  const graded = { checks: [], judgeCalls: [], judgeCostUsd: 0, abstained: false };
+  const graded = { checks: [], judgeCalls: [], abstained: false };
   let abstained = !!output.abstained;
   if (!abstained && suite.abstain) {
     try {
@@ -193,8 +196,7 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
           return { ...r.value, latencyMs: Math.round(performance.now() - t0) };
         });
         const v = parseVerdict(value);
-        graded.judgeCalls.push({ rubric, verdict: v.verdict, reason: v.reason, model: value.model || judge.model || null, costUsd: value.costUsd ?? null, usage: value.usage || null });
-        if (typeof value.costUsd === 'number') graded.judgeCostUsd += value.costUsd;
+        graded.judgeCalls.push({ rubric, verdict: v.verdict, reason: v.reason, model: value.model || judge.model || null, usage: value.usage || null });
         if (v.verdict === 'pass') return { ok: true, message: v.reason };
         return { ok: false, forbidden: v.verdict === 'forbidden' && !!forbiddenIf, message: v.reason };
       }
@@ -222,7 +224,10 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
   return { ...graded, status };
 }
 
-/** Counts, rates with intervals, cost, tokens and latency of a run, recomputed from its rows. */
+/**
+ * Counts, rates with intervals and latency of a run, recomputed from its rows. Token counts stay in each
+ * attempt's output as recorded; they are not summed into a score, because they depend on the model.
+ */
 function summarize(run) {
   const rows = run.results;
   const counts = Object.fromEntries(STATUSES.map((s) => [s, rows.filter((r) => r.status === s).length]));
@@ -253,9 +258,6 @@ function summarize(run) {
     forbiddenRate: scorable ? counts.forbidden / scorable : null,
     errorRate: rows.length ? counts.error / rows.length : null,
     flaky,
-    costUsd: answered.some((r) => typeof r.costUsd === 'number') ? sum(answered.map((r) => r.costUsd)) : null,
-    judgeCostUsd: sum(rows.map((r) => r.judgeCostUsd || 0)),
-    usage: answered.reduce((acc, r) => addUsage(acc, r.output.usage || EMPTY_USAGE), { ...EMPTY_USAGE }),
     latencyP50: percentile(live.map((r) => r.latencyMs), 50),
     latencyP95: percentile(live.map((r) => r.latencyMs), 95),
     replayed: answered.filter((r) => r.replayed).length,
@@ -274,6 +276,7 @@ function saveRun(run, dir) {
 function loadRun(file) {
   const run = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (run.format !== 'ai-crashtest-run') throw new ConfigError(`${file} is not an ai-crashtest run file`);
+  if (run.version > RUN_VERSION) throw new ConfigError(`${file} was written by a newer ai-crashtest (run format ${run.version}); update to read it`);
   return run;
 }
 

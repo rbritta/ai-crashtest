@@ -1,10 +1,10 @@
 'use strict';
 // The LLM judge: the rubric prompt, the verdict it must return, and clients for the Claude API and the
 // Claude Agent SDK. A judge client is `{ name, model, ask({ system, prompt, schema }) }` resolving to
-// `{ data, text, usage, costUsd, model }`; bring your own with `judges.custom`.
+// `{ data, text, usage, model }`; bring your own with `judges.custom`.
 
 const os = require('node:os');
-const { readUsage, priceOf } = require('./output');
+const { readUsage } = require('./output');
 const { show, sortKeys } = require('./util');
 
 const VERDICT_SCHEMA = {
@@ -54,7 +54,8 @@ function judgePrompt({ rubric, forbiddenIf, input, output }) {
 
 /** The verdict object from a judge reply: structured data when present, else the first JSON object in the text. */
 function parseVerdict(reply) {
-  let v = reply && reply.data;
+  // `{ verdict, reason }` itself, or `{ data }` holding it, or `{ text }` with it as JSON
+  let v = reply && (reply.data || (typeof reply.verdict === 'string' ? reply : null));
   if (!v && reply && typeof reply.text === 'string') {
     const start = reply.text.indexOf('{');
     const end = reply.text.lastIndexOf('}');
@@ -84,7 +85,7 @@ function judgeError(message) {
  * A judge on the Claude API, through the official SDK client you pass in
  * (`new Anthropic()` from `@anthropic-ai/sdk`). Uses structured output, so the verdict always parses.
  */
-function anthropicJudge({ client, model, effort = 'low', maxTokens = 4000, pricing } = {}) {
+function anthropicJudge({ client, model, effort = 'low', maxTokens = 4000 } = {}) {
   if (!client || !client.messages) throw new Error('anthropicJudge needs `client`: an Anthropic SDK client (new Anthropic())');
   if (!model) throw new Error('anthropicJudge needs `model`');
   return {
@@ -105,8 +106,7 @@ function anthropicJudge({ client, model, effort = 'low', maxTokens = 4000, prici
       if (response.stop_reason === 'refusal') throw judgeError('the judge refused to grade this output');
       if (response.stop_reason === 'max_tokens') throw judgeError('the judge reply was cut off at max_tokens');
       const text = (response.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
-      const usage = readUsage(response.usage);
-      return { text, usage, model: response.model || model, costUsd: priceOf(usage, response.model || model, pricing) };
+      return { text, usage: readUsage(response.usage), model: response.model || model };
     },
   };
 }
@@ -154,13 +154,15 @@ function agentSdkJudge({ sdk, model, effort = 'low', cwd = os.tmpdir() } = {}) {
         text: typeof result.result === 'string' ? result.result : '',
         usage: readUsage(result.usage),
         model: models[0] || model,
-        costUsd: typeof result.total_cost_usd === 'number' ? result.total_cost_usd : null,
       };
     },
   };
 }
 
-/** A judge from your own function: `fn({ system, prompt, schema, signal })` returns `{ text | data, usage?, costUsd?, model? }`. */
+/**
+ * A judge from your own function: `fn({ system, prompt, schema, signal })` returns `{ verdict, reason }`,
+ * or `{ data }` or `{ text }` holding them, with `usage` and `model` when you have them.
+ */
 function customJudge(fn, { name = 'custom', model = null, fingerprint } = {}) {
   return { name, model, fingerprint: fingerprint || { kind: name, model }, ask: fn };
 }

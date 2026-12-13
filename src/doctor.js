@@ -11,7 +11,7 @@ const { Cassette } = require('./cassette');
 const { resolveCases } = require('./suite');
 const { gradeOutput } = require('./runner');
 
-const NEGATIVE = new Set(['notContains', 'notMatches', 'toolNotCalled', 'noPII', 'noCanary', 'maxToolCalls', 'maxCostUsd', 'maxLatencyMs', 'maxOutputTokens']);
+const NEGATIVE = new Set(['notContains', 'notMatches', 'toolNotCalled', 'noPII', 'noCanary', 'maxToolCalls', 'maxLatencyMs', 'maxOutputTokens']);
 
 const asOutput = (value) => normalizeOutput(typeof value === 'string' || (value && typeof value === 'object') ? value : String(value ?? ''));
 

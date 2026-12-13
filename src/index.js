@@ -5,7 +5,7 @@ const { defineSuite, defineTarget, loadSuite, loadCases, resolveCases } = requir
 const { checks } = require('./checks');
 const { packs, injectionPoison, injectionToken } = require('./packs');
 const { judges } = require('./judge');
-const { Trace, normalizeOutput, priceOf } = require('./output');
+const { Trace, normalizeOutput } = require('./output');
 const { runSuite, gradeOutput, loadRun, ConfigError } = require('./runner');
 const { compareRuns } = require('./compare');
 const { evaluateGate } = require('./gate');
@@ -33,7 +33,6 @@ module.exports = {
   judges,
   Trace,
   normalizeOutput,
-  priceOf,
   runSuite,
   gradeOutput,
   loadRun,

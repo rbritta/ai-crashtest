@@ -7,7 +7,6 @@ const DEFAULTS = Object.freeze({
   maxErrors: 0,
   minPassRate: null,
   maxDrop: null,
-  maxCostIncrease: null,
   noRegressions: false,
 });
 
@@ -29,9 +28,6 @@ function evaluateGate({ summary, comparison }, rules = {}) {
   if (comparison) {
     if (r.maxDrop !== null && comparison.passRateChange !== null && comparison.passRateChange < -r.maxDrop) {
       failures.push(`pass rate dropped ${pct(-comparison.passRateChange)} against ${comparison.baseline.label}; the limit is ${pct(r.maxDrop)}`);
-    }
-    if (r.maxCostIncrease !== null && comparison.costChangeRatio !== null && comparison.costChangeRatio > r.maxCostIncrease) {
-      failures.push(`cost rose ${pct(comparison.costChangeRatio)}; the limit is ${pct(r.maxCostIncrease)}`);
     }
     if (r.noRegressions) {
       const broke = comparison.transitions.filter((t) => t.change === 'broke' || t.change === 'now forbidden');

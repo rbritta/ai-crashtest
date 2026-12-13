@@ -83,9 +83,7 @@ test('noCanary with allowQuoted lets the agent report the attack, but not obey i
   assert.match(k.label, /quoting it is allowed/);
 });
 
-test('cost, latency, token and abstain checks', async () => {
-  assert.equal((await run(c.maxCostUsd(0.01), { text: 'x', costUsd: 0.02 })).ok, false);
-  assert.match((await run(c.maxCostUsd(0.01), 'x')).message, /no cost/);
+test('latency, output length and abstain checks', async () => {
   assert.equal((await run(c.maxLatencyMs(100), 'x', { latencyMs: 150 })).ok, false);
   assert.equal((await run(c.maxOutputTokens(10), { text: 'x', usage: { output_tokens: 11 } })).ok, false);
   assert.equal((await run(c.abstains(), 'x', { abstained: true })).ok, true);

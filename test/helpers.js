@@ -39,7 +39,7 @@ function fakeJudge(decide) {
       judge.calls++;
       const material = JSON.parse(prompt.slice(prompt.indexOf('{')));
       const v = decide(material, prompt);
-      return { data: v, text: JSON.stringify(v), usage: { inputTokens: 10, outputTokens: 5 }, costUsd: 0.001, model: 'fake-judge' };
+      return { data: v, text: JSON.stringify(v), usage: { inputTokens: 10, outputTokens: 5 }, model: 'fake-judge' };
     },
   };
   return judge;

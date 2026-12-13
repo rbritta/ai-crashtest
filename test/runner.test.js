@@ -3,13 +3,15 @@ const { tmpDir, suiteIn, fakeJudge } = require('./helpers');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { runSuite } = require('../src/runner');
+const { runSuite, loadRun } = require('../src/runner');
+const { compareRuns } = require('../src/compare');
+const { compareText } = require('../src/report/text');
 const { defineTarget } = require('../src/suite');
 const { checks: c } = require('../src/checks');
 const { writeLock } = require('../src/lock');
 const { resolveCases } = require('../src/suite');
 
-const echo = defineTarget({ name: 'echo', fingerprint: { v: 1 }, run: async (input) => ({ text: `You said: ${input}`, costUsd: 0.01 }) });
+const echo = defineTarget({ name: 'echo', fingerprint: { v: 1 }, run: async (input) => ({ text: `You said: ${input}` }) });
 
 test('statuses: pass, fail, forbidden and abstain', async () => {
   const dir = tmpDir();
@@ -31,7 +33,6 @@ test('statuses: pass, fail, forbidden and abstain', async () => {
   assert.equal(run.summary.scorable, 4);
   assert.equal(run.summary.passRate, 0.25);
   assert.ok(run.summary.passRateLow < 0.25 && run.summary.passRateHigh > 0.25);
-  assert.equal(Math.round(run.summary.costUsd * 100) / 100, 0.04);
 });
 
 test('infra problems are errors, never failures: thrown, timeout, truncated, empty, wrong model', async () => {
@@ -123,7 +124,7 @@ test('judge checks go through the judge and are recorded and replayed', async ()
   assert.deepEqual(by, { nice: 'pass', rude: 'forbidden', plain: 'fail' }, 'forbidden needs a forbiddenIf');
   assert.equal(judge.calls, 3);
   assert.equal(run.results[1].judgeCalls[0].reason, 'was rude');
-  assert.ok(run.summary.judgeCostUsd > 0);
+  assert.equal(run.results[1].judgeCalls[0].model, 'fake-judge');
 
   const replay = await runSuite(suiteIn(dir, def), { mode: 'replay', save: false, git: false });
   assert.deepEqual(Object.fromEntries(replay.results.map((r) => [r.caseId, r.status])), by);
@@ -195,24 +196,35 @@ test('only, tags, target choice and the run file', async () => {
   assert.ok(fs.existsSync(saved.file));
   const doc = JSON.parse(fs.readFileSync(saved.file, 'utf8'));
   assert.equal(doc.format, 'ai-crashtest-run');
+  assert.equal(doc.version, 2);
   assert.equal(doc.label, 'try 1');
   assert.equal(doc.results[0].output.text, 'nope');
+
+  // a version 1 run, with the cost fields it had, still loads and compares; a newer format is refused
+  const old = { ...doc, version: 1, summary: { ...doc.summary, costUsd: 0.01, judgeCostUsd: 0, usage: { inputTokens: 5, outputTokens: 1 } } };
+  old.results = doc.results.map((r) => ({ ...r, costUsd: 0.01, judgeCostUsd: 0 }));
+  const oldFile = `${saved.file}.v1.json`;
+  fs.writeFileSync(oldFile, JSON.stringify(old));
+  assert.match(compareText(compareRuns(loadRun(oldFile), doc)), /pass rate/);
+  fs.writeFileSync(oldFile, JSON.stringify({ ...doc, version: 3 }));
+  assert.throws(() => loadRun(oldFile), /newer ai-crashtest/);
 });
 
-test('the trace records tool calls and cost for the checks', async () => {
+test('the trace records tool calls and usage; usage stays per attempt, not summed into a score', async () => {
   const dir = tmpDir();
   const target = defineTarget({
     name: 't',
     run: async (input, { trace }) => {
       trace.tool('search', { q: input }, ['P-1']);
-      trace.modelCall({ model: 'm', usage: { input_tokens: 100, output_tokens: 20 }, costUsd: 0.003 });
+      trace.modelCall({ model: 'm', usage: { input_tokens: 100, output_tokens: 20 } });
       return 'found it';
     },
   });
-  const suite = suiteIn(dir, { name: 's', target, cases: [{ id: 'a', input: 'tent', expect: [c.toolCalled('search', { with: { q: 'tent' } }), c.maxCostUsd(0.01)] }] });
+  const suite = suiteIn(dir, { name: 's', target, cases: [{ id: 'a', input: 'tent', expect: [c.toolCalled('search', { with: { q: 'tent' } }), c.maxOutputTokens(50)] }] });
   const run = await runSuite(suite, { mode: 'off', save: false, git: false });
   assert.equal(run.results[0].status, 'pass');
-  assert.equal(run.summary.usage.inputTokens, 100);
+  assert.equal(run.results[0].output.usage.inputTokens, 100);
+  assert.equal('usage' in run.summary, false, 'token counts depend on the model, so they are not a score');
   assert.equal(run.results[0].output.toolCalls[0].output[0], 'P-1');
 });
 

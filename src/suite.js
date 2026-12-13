@@ -11,7 +11,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 /**
  * A target: the thing under test. `run(input, ctx)` returns the output (a string, or an object with
- * `text`, `data`, `toolCalls`, `usage`, `costUsd`, `model`...). `fingerprint` is whatever decides its
+ * `text`, `data`, `toolCalls`, `usage`, `model`...). `fingerprint` is whatever decides its
  * behavior (model, prompt, tools, settings); a cassette answer is only replayed for the same fingerprint,
  * so a changed prompt is never scored with an old recording. `cassette: false` for targets that call
  * no model.
@@ -95,7 +95,6 @@ function defineSuite(def) {
     concurrency: def.concurrency ?? 4,
     retries: def.retries ?? 3,
     retryDelayMs: def.retryDelayMs ?? 1000,
-    pricing: def.pricing || null,
     cassette: def.cassette || null,
     lock: def.lock || null,
     runs: def.runs || null,

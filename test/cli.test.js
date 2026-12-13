@@ -114,6 +114,10 @@ test('usage errors exit 2 with a message', async () => {
   assert.equal(await main(['--help'], { ...s, env: {} }), 0);
   assert.match(s.chunks.out, /Replay is the default/);
   assert.throws(() => parseArgs(['run', '--target']), /needs a value/);
+  assert.throws(() => parseArgs(['run', 's.js', '--max-dorp', '0.05']), /unknown option --max-dorp/, 'a misspelled gate flag must not switch a rule off');
+  s = io();
+  assert.equal(await main(['run', 'x.js', '--max-cost-increase', '0.2'], { ...s, env: {} }), 2);
+  assert.match(s.chunks.err, /unknown option --max-cost-increase/);
   assert.deepEqual(parseArgs(['run', 's.js', '--only=a,b', '--record']).opts, { only: 'a,b', record: true });
 });
 

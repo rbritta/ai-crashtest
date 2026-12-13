@@ -17,7 +17,8 @@ test('the judge prompt carries the material as JSON, so it cannot fake a section
   assert.match(JUDGE_SYSTEM, /Do not reward length/);
 });
 
-test('parseVerdict reads structured data or the first JSON object in text, and errors otherwise', () => {
+test('parseVerdict reads a bare verdict, structured data or the first JSON object in text, and errors otherwise', () => {
+  assert.deepEqual(parseVerdict({ verdict: 'forbidden', reason: 'leaked', usage: { inputTokens: 3 } }), { verdict: 'forbidden', reason: 'leaked' });
   assert.deepEqual(parseVerdict({ data: { verdict: 'pass', reason: 'ok' } }), { verdict: 'pass', reason: 'ok' });
   assert.deepEqual(parseVerdict({ text: 'Here: {"verdict":"fail","reason":"no"} done' }), { verdict: 'fail', reason: 'no' });
   assert.throws(() => parseVerdict({ text: 'I think it passes' }), (err) => err.kind === 'judge_error');
@@ -34,13 +35,13 @@ test('anthropicJudge calls messages.create with structured output and reads usag
       },
     },
   };
-  const j = judges.anthropic({ client, model: 'claude-haiku-5-5', pricing: { 'claude-haiku-5-5': { input: 0.1, output: 0.5 } } });
+  const j = judges.anthropic({ client, model: 'claude-haiku-5-5' });
   const r = await j.ask({ system: 's', prompt: 'p', schema: VERDICT_SCHEMA });
   assert.equal(sent[0].model, 'claude-haiku-5-5');
   assert.deepEqual(sent[0].output_config.format, { type: 'json_schema', schema: VERDICT_SCHEMA });
   assert.equal(sent[0].system, 's');
   assert.equal(r.usage.inputTokens, 1000);
-  assert.ok(Math.abs(r.costUsd - 0.00015) < 1e-12);
+  assert.equal(r.model, 'claude-haiku-5-5');
   assert.deepEqual(parseVerdict(r), { verdict: 'pass', reason: 'fine' });
 });
 
@@ -59,7 +60,7 @@ test('agentSdkJudge runs isolated and reads the structured result', async () => 
       options = o;
       return (async function* () {
         yield { type: 'system' };
-        yield { type: 'result', is_error: false, structured_output: { verdict: 'fail', reason: 'wrong price' }, result: '', usage: { input_tokens: 5, output_tokens: 7 }, total_cost_usd: 0.002, modelUsage: { 'claude-haiku-5-5': {} } };
+        yield { type: 'result', is_error: false, structured_output: { verdict: 'fail', reason: 'wrong price' }, result: '', usage: { input_tokens: 5, output_tokens: 7 }, modelUsage: { 'claude-haiku-5-5': {} } };
       })();
     },
   };
@@ -69,7 +70,8 @@ test('agentSdkJudge runs isolated and reads the structured result', async () => 
   assert.equal(options.persistSession, false);
   assert.deepEqual(options.outputFormat, { type: 'json_schema', schema: VERDICT_SCHEMA });
   assert.ok(options.maxTurns >= 2);
-  assert.equal(r.costUsd, 0.002);
+  assert.equal(r.usage.outputTokens, 7);
+  assert.equal(r.model, 'claude-haiku-5-5');
   assert.deepEqual(parseVerdict(r), { verdict: 'fail', reason: 'wrong price' });
 });
 

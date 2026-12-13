@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+Reports measure quality and latency only, and say plainly what a replay is.
+
+### Removed
+
+- Dollar cost everywhere: the `maxCostUsd` check, the `--max-cost-increase` gate rule (`maxCostIncrease`), `priceOf`, the `pricing` option of suites, `Trace` and `judges.anthropic`, `costUsd` and `judgeCostUsd` in results and summaries, `costChange` in comparisons, and the cost lines and cards of every report. Prices change and differ by model, so a cost figure did not compare two versions fairly.
+- Token totals as a score: `summary.usage` and `outputTokensChange`. Token counts depend on the model too. Each attempt's output still keeps its usage as recorded, and `maxOutputTokens` still limits how long an answer is.
+
+### Changed
+
+- Run files are format version 2, without the cost fields. Version 1 files still load and compare; a newer version is refused with a clear message.
+- The CLI refuses options it does not know (exit 2), so a misspelled gate flag cannot switch a rule off. `--max-cost-increase` is now one of them.
+- The HTML report shows an Errors card where the Cost card was, and marks replayed latency "as recorded". The help, the README, the demo page and the Markdown summary say what a replay is: the recorded answers graded again, the same result every time, nothing new measured; a new version is measured by recording it.
+- A cassette miss, and the doctor's note on unverified judge checks, point to `--record-missing`.
+- The README states the scope: built and tested with Claude; other models go through your own target function, `trace.tool` and `judges.custom`.
+
+### Fixed
+
+- `judges.custom` accepts a function that returns `{ verdict, reason }`, as the README showed. Before, only `{ data }` or `{ text }` holding the verdict worked, and the README's example was a judge error on every case.
+- The README's CI example showed "gate: passed" for flags that fail it: with `--no-regressions`, the demo's v3 fails on the one case it broke against v2.
+
 ## [0.1.0] - 2026-12-13
 
 The first release: suites, checks, a judge, recordings, the CI gate, reports, and a demo recorded from a real model.

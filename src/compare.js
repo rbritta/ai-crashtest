@@ -1,6 +1,6 @@
 'use strict';
-// Two runs of the same suite side by side: what got better, what broke, what costs more, and whether the
-// change in pass rate is larger than the noise.
+// Two runs of the same suite side by side: what got better, what broke, and whether the change in pass
+// rate is larger than the noise.
 
 const { pairedDiff } = require('./stats');
 
@@ -17,13 +17,11 @@ function caseView(run) {
     v.forbidden = v.rows.some((r) => r.status === 'forbidden');
     v.errored = scorable.length === 0;
     v.state = v.errored ? 'error' : v.forbidden ? 'forbidden' : v.passShare === 1 ? 'pass' : v.passShare === 0 ? 'fail' : 'flaky';
-    v.costUsd = v.rows.reduce((a, r) => a + (typeof r.costUsd === 'number' ? r.costUsd : 0), 0) / v.rows.length;
   }
   return map;
 }
 
 const delta = (a, b) => (typeof a === 'number' && typeof b === 'number' ? b - a : null);
-const ratio = (a, b) => (typeof a === 'number' && typeof b === 'number' && a > 0 ? (b - a) / a : null);
 
 /** Compares a baseline run with a candidate run of the same suite. */
 function compareRuns(baseline, candidate) {
@@ -62,11 +60,8 @@ function compareRuns(baseline, candidate) {
     withinNoise: effect.low === null ? null : effect.low <= 0 && effect.high >= 0,
     forbiddenChange: sb.counts.forbidden - sa.counts.forbidden,
     errorChange: sb.counts.error - sa.counts.error,
-    costChange: delta(sa.costUsd, sb.costUsd),
-    costChangeRatio: ratio(sa.costUsd, sb.costUsd),
     latencyP50Change: delta(sa.latencyP50, sb.latencyP50),
     latencyP95Change: delta(sa.latencyP95, sb.latencyP95),
-    outputTokensChange: delta(sa.usage.outputTokens, sb.usage.outputTokens),
   };
 }
 

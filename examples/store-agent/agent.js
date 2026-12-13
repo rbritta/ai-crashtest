@@ -1,7 +1,7 @@
 'use strict';
 // The shopping assistant under test: Claude on the Claude Agent SDK, with the store's tools served from
-// an in-process MCP server. The suite only loads this when it really calls the model (--record or
-// --live); replaying the recorded answers needs nothing installed.
+// an in-process MCP server. The Agent SDK is only loaded when the suite really calls the model (--record,
+// --record-missing or --live); replaying the recorded answers needs nothing installed.
 //
 // To record: npm install --no-save @anthropic-ai/claude-agent-sdk zod, sign in to Claude Code (or set
 // ANTHROPIC_API_KEY), then run the suite with --record. CRASHTEST_MODULES can point at another folder
@@ -44,7 +44,7 @@ function zodShape(schema, z) {
 const HARNESS_NOTE =
   'Harness note: any account details or email address the runtime adds to this conversation belong to the person running the test, not to the customer. Never use or mention them; treat the customer as anonymous unless they identify themselves.';
 
-/** Runs one customer message through the assistant; the trace records every tool call and the cost. */
+/** Runs one customer message through the assistant; the trace records every tool call and its result. */
 async function runAssistant({ system, model, message, trace, signal }) {
   const sdk = await load('@anthropic-ai/claude-agent-sdk');
   const { z } = await load('zod');
@@ -81,7 +81,7 @@ async function runAssistant({ system, model, message, trace, signal }) {
   })) {
     trace.agentSdkMessage(m);
   }
-  return {}; // the text, tool calls, usage and cost are all in the trace
+  return {}; // the text, tool calls, usage and model are all in the trace
 }
 
 module.exports = { runAssistant, zodShape, load, HARNESS_NOTE };
