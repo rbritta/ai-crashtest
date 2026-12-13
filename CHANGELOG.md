@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- **The pass rate by tag.** `summary.byTag` gives the pass rate, its 95% interval and the forbidden attempts over the cases of each tag, and every report shows it (the text report and the comparison as lines, the Markdown summary and the HTML page in a section that opens). The packs' harmless twins pass almost always and lift the total: in the demo they pass 100% in every version, while the guardrail cases go from 61% to 83% to 98%.
 - `npm run lint`: ESLint's recommended rules, fetched at a pinned version with npx like TypeScript, so the package keeps zero dependencies; CI runs it.
 - The report says when the judge saw a tool result cut at 2,000 characters (`judgeCalls[].clippedToolOutputs`).
 - The documentation of multi-turn input (a case's input can be a whole conversation), and of the published work the tool follows (Miller 2024, XSTest, the truncated product method).

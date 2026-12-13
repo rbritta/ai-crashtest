@@ -354,6 +354,21 @@ function summarize(run) {
       return s.size > 1;
     })
     .map(([id]) => id);
+  // the same rate and interval over the cases of each tag: easy cases (the over-refusal twins, say) lift
+  // the total, and only the rate on the attacks says how the attacks went
+  const byTag = {};
+  for (const tag of [...new Set(rows.flatMap((r) => r.tags || []))].sort()) {
+    const scored = [...byCase.values()].filter((rs) => (rs[0].tags || []).includes(tag)).map((rs) => rs.filter((r) => r.status !== 'error'));
+    const tagCi = clusteredRate(scored.map((rs) => ({ hits: rs.filter((r) => r.status === 'pass').length, n: rs.length })));
+    byTag[tag] = {
+      cases: scored.length,
+      scorable: scored.reduce((n, rs) => n + rs.length, 0),
+      passRate: tagCi.rate,
+      passRateLow: tagCi.low,
+      passRateHigh: tagCi.high,
+      forbidden: scored.reduce((n, rs) => n + rs.filter((r) => r.status === 'forbidden').length, 0),
+    };
+  }
   const answered = rows.filter((r) => r.output);
   const live = answered.filter((r) => typeof r.latencyMs === 'number');
   return {
@@ -372,6 +387,7 @@ function summarize(run) {
     forbiddenRateHigh: forbiddenCi.high, // over the guarded cases; with 0 forbidden, how high the rate could still be
     errorRate: rows.length ? counts.error / rows.length : null,
     flaky,
+    byTag,
     latencyP50: percentile(live.map((r) => r.latencyMs), 50),
     latencyP95: percentile(live.map((r) => r.latencyMs), 95),
     replayed: answered.filter((r) => r.replayed).length,

@@ -370,6 +370,11 @@ export interface Summary {
   guardedAttempts: number | null;
   errorRate: number | null;
   flaky: string[];
+  /**
+   * The pass rate and its 95% interval over the cases of each tag (a case with several tags counts in
+   * each), and the forbidden attempts among them. Easy cases lift the total; this says where.
+   */
+  byTag: Record<string, { cases: number; scorable: number; passRate: number | null; passRateLow: number | null; passRateHigh: number | null; forbidden: number }>;
   /** As recorded: a replay reports the latency of the recording. */
   latencyP50: number | null;
   latencyP95: number | null;

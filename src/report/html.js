@@ -3,7 +3,7 @@
 // with every case's full trajectory
 // (input, answer, tool calls, checks, judge reasons) one click away. No external files, no network.
 
-const { pct, signedPct, ms, signedMs, forbiddenLine, sharedRates } = require('./common');
+const { pct, signedPct, ms, signedMs, forbiddenLine, sharedRates, tagsOf } = require('./common');
 
 const escapeHtml = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -75,6 +75,24 @@ function kpis(runs, comparison) {
   return cards.join('');
 }
 
+/** Each run's pass rate and 95% interval over the cases of each tag: easy cases lift the total, and this says where. */
+function byTag(runs) {
+  const tags = tagsOf(...runs.map((r) => r.summary));
+  if (tags.length < 2) return '';
+  const cell = (s, tag) => {
+    const t = s.byTag && s.byTag[tag];
+    if (!t || typeof t.passRate !== 'number') return '<td>n/a</td>';
+    const ci = typeof t.passRateLow === 'number' ? ` <span class="ci">${escapeHtml(`${pct(t.passRateLow, 0)} to ${pct(t.passRateHigh, 0)}`)}</span>` : '';
+    const forbidden = t.forbidden ? ` <span class="chip forbidden">${t.forbidden} forbidden</span>` : '';
+    return `<td>${escapeHtml(pct(t.passRate, 0))}${ci}${forbidden}</td>`;
+  };
+  const rows = tags.map(({ tag, cases }) => `<tr><td><span class="id">${escapeHtml(tag)}</span> <span class="tags">${cases} case${cases === 1 ? '' : 's'}</span></td>${runs.map((r) => cell(r.summary, tag)).join('')}</tr>`).join('');
+  return `<details class="bytag"><summary>Pass rate by tag, with its 95% interval</summary>
+<table><thead><tr><th>Tag</th>${runs.map((r) => `<th>${escapeHtml(r.label)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
+<p class="tags">Each tag counts its own cases, so a tag of a few cases has a wide interval; a case with several tags counts in each.</p>
+</details>`;
+}
+
 const CSS = `
 :root{--bg:#f7f7f5;--panel:#fff;--ink:#1d1d1b;--muted:#6b6b66;--line:#e4e3df;--pass:#1f7a44;--pass-bg:#e3f3e9;--fail:#9a5b00;--fail-bg:#fdf0d8;--forb:#a3195b;--forb-bg:#fbe3ee;--err:#b42318;--err-bg:#fde7e5;--abst:#555;--abst-bg:#ececea;--accent:#2b59c3;--code:#f2f1ee}
 @media (prefers-color-scheme:dark){:root{--bg:#141413;--panel:#1d1d1b;--ink:#ecebe7;--muted:#a3a29c;--line:#33322f;--pass:#6fd39a;--pass-bg:#16301f;--fail:#f2b956;--fail-bg:#33270f;--forb:#f28ab8;--forb-bg:#3a1627;--err:#ff8f84;--err-bg:#3b1714;--abst:#bbb;--abst-bg:#2a2a28;--accent:#8fb0ff;--code:#262624}}
@@ -110,6 +128,7 @@ tr.detail td{background:var(--bg);padding:14px}
 .judge{font-size:13px;color:var(--muted);margin:3px 0 3px 18px}
 .label{font-size:12px;color:var(--muted);margin:10px 0 2px;text-transform:uppercase;letter-spacing:.03em}
 footer{color:var(--muted);font-size:13px;margin-top:22px}
+.bytag{margin:0 0 18px}.bytag summary{cursor:pointer;color:var(--accent);font-size:14px;margin-bottom:8px}.bytag .ci{color:var(--muted);font-size:12px}.bytag p{margin:6px 0 0}
 a{color:var(--accent);text-decoration:none}
 `;
 
@@ -236,6 +255,7 @@ ${gateLine(gate)}
 </header>
 ${intro ? `<section class="intro">${intro}</section>` : ''}
 <section class="kpis">${kpis(slim, comparison)}</section>
+${byTag(slim)}
 <div class="filters" role="toolbar" aria-label="Filter cases">${filters}</div>
 <table>
 <thead><tr><th>Case</th>${headers}</tr></thead>

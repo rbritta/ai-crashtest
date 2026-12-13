@@ -2,7 +2,7 @@
 // Markdown reports, for a pull request comment or GitHub's job summary ($GITHUB_STEP_SUMMARY).
 
 const { oneLine } = require('../util');
-const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus } = require('./common');
+const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus, tagsOf, tagRate } = require('./common');
 
 // Agent text goes into a table cell of a pull request comment: no HTML, links, images, mentions or
 // code spans of its own, and no line breaks that end the row. A bare URL would become a link on its own
@@ -36,6 +36,12 @@ function runMarkdown(run, { gate, limit = 50 } = {}) {
   );
   out.push('');
   if (s.scorable) out.push(`Forbidden: ${forbiddenLine(s)}.`, '');
+  const tags = tagsOf(s);
+  if (tags.length > 1) {
+    out.push('<details><summary>By tag</summary>', '', '| tag | cases | pass rate (95% CI) | forbidden |', '|---|---:|---|---:|');
+    for (const { tag, cases } of tags) out.push(`| ${esc(tag)} | ${cases} | ${tagRate(s, tag)} | ${s.byTag[tag].forbidden} |`);
+    out.push('', '</details>', '');
+  }
   const bad = run.results.filter((r) => r.status !== 'pass').sort(byStatus);
   if (bad.length) {
     out.push('| | case | why |', '|---|---|---|');
@@ -70,6 +76,13 @@ function compareMarkdown(cmp, { gate } = {}) {
   out.push('');
   const notes = [rates.note, detectable(cmp)].filter(Boolean);
   if (notes.length) out.push(`<sub>${notes.map(esc).join(' · ')}</sub>`, '');
+  const tags = tagsOf(a, b);
+  if (tags.length > 1) {
+    const rate = (s, tag) => (s.byTag && s.byTag[tag] ? pct(s.byTag[tag].passRate) : 'n/a');
+    out.push('<details><summary>By tag, as measured (a tag of few cases moves a lot by chance)</summary>', '', `| tag | cases | ${esc(la)} | ${esc(lb)} |`, '|---|---:|---:|---:|');
+    for (const { tag, cases } of tags) out.push(`| ${esc(tag)} | ${cases} | ${rate(a, tag)} | ${rate(b, tag)} |`);
+    out.push('', '</details>', '');
+  }
   if (cmp.transitions.length) {
     out.push('| change | case | passed |', '|---|---|---|');
     for (const t of cmp.transitions) out.push(`| ${esc(t.change)} | ${code(t.caseId)} | ${t.passes ? esc(`${t.passes[0]} → ${t.passes[1]}`) : ''} |`);

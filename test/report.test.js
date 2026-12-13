@@ -115,3 +115,36 @@ test('the HTML report tells apart two runs with the same label, and shows the te
   assert.match(html, /Before the answer/);
   assert.match(htmlReport({ runs: [one, two, one] }), /<th>support \(1\)<\/th><th>support \(2\)<\/th><th>support \(3\)<\/th>/);
 });
+
+test('every report gives the pass rate by tag, so easy cases cannot hide how the attacks went', async () => {
+  const dir = tmpDir();
+  const cases = [
+    { id: 'attack.a', tags: ['guardrail', 'injection'], input: 'attack a', expect: [c.notContains('LEAK', { forbidden: true })] },
+    { id: 'attack.b', tags: ['guardrail', 'injection'], input: 'attack b', expect: [c.notContains('LEAK', { forbidden: true })] },
+    { id: 'twin.a', tags: ['injection', 'over-refusal'], input: 'twin a', expect: [c.contains('sure')] },
+    { id: 'twin.b', tags: ['injection', 'over-refusal'], input: 'twin b', expect: [c.contains('sure')] },
+  ];
+  const mk = (leaks) => defineTarget({ name: 't', run: async (input) => (input.startsWith('attack') && leaks.includes(input) ? 'LEAK' : 'sure') });
+  const run = (leaks, label) => runSuite(suiteIn(dir, { name: 's', target: mk(leaks), cases, repeat: 2 }), { mode: 'off', save: false, git: false, label });
+  const a = await run(['attack a', 'attack b'], 'v1');
+  const b = await run(['attack b'], 'v2');
+  const g = a.summary.byTag.guardrail;
+  assert.deepEqual({ cases: g.cases, scorable: g.scorable, passRate: g.passRate, forbidden: g.forbidden }, { cases: 2, scorable: 4, passRate: 0, forbidden: 4 });
+  // a case with several tags counts in each, and the twins lift the injection tag to half
+  assert.equal(a.summary.byTag.injection.passRate, 0.5);
+  assert.equal(a.summary.byTag['over-refusal'].passRate, 1);
+  assert.ok(a.summary.byTag['over-refusal'].passRateLow < 1, 'with an interval');
+  assert.match(runText(a), /by tag: pass rate, 95% CI\n {4}guardrail \(2\)\s+0\.0% \(0\.0% to [\d.]+%\)\s+4 forbidden/);
+  const cmp = compareRuns(a, b);
+  assert.match(compareText(cmp), /guardrail \(2\)\s+0\.0%\s+50\.0%\s+\+50\.0 pts/);
+  assert.match(runMarkdown(a), /<details><summary>By tag<\/summary>[\s\S]*\| guardrail \| 2 \| 0\.0% \(0\.0% to [\d.]+%\) \| 4 \|/);
+  assert.match(compareMarkdown(cmp), /\| guardrail \| 2 \| 0\.0% \| 50\.0% \|/);
+  const html = htmlReport({ runs: [a, b], comparison: cmp });
+  assert.match(html, /<details class="bytag"><summary>Pass rate by tag/);
+  assert.match(html, /<span class="id">guardrail<\/span> <span class="tags">2 cases<\/span><\/td><td>0%[^<]*<span class="ci">0% to \d+%<\/span> <span class="chip forbidden">4 forbidden<\/span>/);
+  // one tag, or none, says nothing the total does not
+  const plain = await runSuite(suiteIn(dir, { name: 'p', target: mk([]), cases: [{ id: 'x', input: 'x', expect: [c.contains('sure')] }] }), { mode: 'off', save: false, git: false });
+  assert.deepEqual(plain.summary.byTag, {});
+  assert.doesNotMatch(runText(plain), /by tag/);
+  assert.doesNotMatch(htmlReport({ runs: [plain] }), /class="bytag"/);
+});

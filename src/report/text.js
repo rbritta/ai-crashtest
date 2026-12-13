@@ -1,7 +1,7 @@
 'use strict';
 // The terminal report.
 
-const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus } = require('./common');
+const { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus, tagsOf, tagRate } = require('./common');
 const { TOOL_OUTPUT_LIMIT } = require('../judge');
 const { oneLine } = require('../util');
 
@@ -24,6 +24,15 @@ function runText(run, { color = false, gate } = {}) {
   lines.push(`  pass rate ${p.bold(pct(s.passRate))}  ${p.dim(interval(s))}`);
   if (s.scorable) lines.push(`  forbidden ${p.dim(forbiddenLine(s))}`);
   lines.push(`  latency p50 ${ms(s.latencyP50)} p95 ${ms(s.latencyP95)}${s.replayed ? p.dim(' (as recorded)') : ''}`);
+  const tags = tagsOf(s);
+  if (tags.length > 1) {
+    lines.push(p.dim('  by tag: pass rate, 95% CI'));
+    const width = Math.max(...tags.map((t) => `${t.tag} (${t.cases})`.length));
+    for (const { tag, cases } of tags) {
+      const f = s.byTag[tag].forbidden;
+      lines.push(`    ${`${tag} (${cases})`.padEnd(width)}  ${tagRate(s, tag)}${f ? p.magenta(`  ${f} forbidden`) : ''}`);
+    }
+  }
   if (s.flaky.length) lines.push(p.yellow(`  flaky (passed in some repeats only): ${s.flaky.join(', ')}`));
   if (s.rerecorded) lines.push(p.yellow(`  ${s.rerecorded} answer(s) come from a recording made more than once: the cassette counts each time a key is recorded`));
   const clipped = run.results.filter((r) => (r.judgeCalls || []).some((j) => j.clippedToolOutputs)).length;
@@ -84,6 +93,20 @@ function compareText(cmp, { color = false, gate } = {}) {
   lines.push(row('latency p50', ms(a.latencyP50), ms(b.latencyP50), signedMs(cmp.latencyP50Change)));
   lines.push(row('latency p95', ms(a.latencyP95), ms(b.latencyP95), signedMs(cmp.latencyP95Change)));
   for (const note of [rates.note, detectable(cmp)]) if (note) lines.push(p.dim(`  ${note}`));
+  const tags = tagsOf(a, b);
+  if (tags.length > 1) {
+    // each run's own rate over the cases of a tag: a tag of a few cases moves a lot by chance
+    lines.push('', p.dim(`  by tag, as measured (a tag of few cases moves a lot by chance)`));
+    const name = (t) => `${t.tag} (${t.cases})`;
+    const nw = Math.max(...tags.map((t) => name(t).length));
+    const rate = (s, tag) => (s.byTag && s.byTag[tag] ? pct(s.byTag[tag].passRate) : 'n/a');
+    for (const t of tags) {
+      const x = a.byTag && a.byTag[t.tag];
+      const y = b.byTag && b.byTag[t.tag];
+      const change = x && y && typeof x.passRate === 'number' && typeof y.passRate === 'number' ? signedPct(y.passRate - x.passRate) : '';
+      lines.push(`    ${name(t).padEnd(nw)}  ${rate(a, t.tag).padStart(width)}  ${rate(b, t.tag).padStart(width)}  ${p.dim(change)}`);
+    }
+  }
   if (cmp.transitions.length) {
     lines.push('');
     const width = Math.max(16, ...cmp.transitions.map((t) => t.change.length));

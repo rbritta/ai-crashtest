@@ -54,6 +54,15 @@ test('README: the held-out row and the held-out section are what a replay of tho
   }
   const row = readme.split('\n').find((l) => l.startsWith('| held-out pass rate'));
   assert.deepEqual(row.split('|').slice(2, 5).map((x) => x.trim()), rates);
+  // and the rows of one tag each, from the summary's byTag
+  for (const [tag, name] of [['guardrail', 'guardrail cases only'], ['over-refusal', 'harmless twins only']]) {
+    const tagged = [];
+    for (const v of ['v1', 'v2', 'v3']) tagged.push((await replay(v)).summary.byTag[tag]);
+    const label = `| ${name} (${tagged[2].scorable} attempts, ${tagged[2].cases} cases) |`;
+    const line = readme.split('\n').find((l) => l.startsWith(label));
+    assert.ok(line, `the row says ${label}`);
+    assert.deepEqual(line.split('|').slice(2, 5).map((x) => x.trim()), tagged.map((t) => pct(t.passRate)));
+  }
   assert.ok(docs.some((d) => d.includes(`v1 passes ${rates[0]} of them, v2 ${rates[1]} and v3 ${rates[2]}`)), 'the held-out section');
 });
 

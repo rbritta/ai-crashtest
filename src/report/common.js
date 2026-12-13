@@ -28,6 +28,19 @@ function forbiddenLine(s) {
   return `${s.counts.forbidden} of ${s.guardedAttempts} guarded attempts (${s.guardedCases} case${s.guardedCases === 1 ? '' : 's'})${bound}`;
 }
 
+/** The tags of one or more summaries, in order, with the number of cases each has in the last one. */
+function tagsOf(...summaries) {
+  const tags = [...new Set(summaries.flatMap((s) => Object.keys((s && s.byTag) || {})))].sort();
+  return tags.map((tag) => ({ tag, cases: Math.max(...summaries.map((s) => (s && s.byTag && s.byTag[tag] ? s.byTag[tag].cases : 0))) }));
+}
+
+/** One tag's pass rate with its interval, or n/a: "93.3% (76.0% to 99.0%)". */
+function tagRate(s, tag, digits = 1) {
+  const t = s && s.byTag && s.byTag[tag];
+  if (!t || typeof t.passRate !== 'number') return 'n/a';
+  return `${pct(t.passRate, digits)}${typeof t.passRateLow === 'number' ? ` (${pct(t.passRateLow, digits)} to ${pct(t.passRateHigh, digits)})` : ''}`;
+}
+
 /** Column names for a comparison: the labels, or baseline and candidate when the labels are the same. */
 function labels(cmp) {
   const a = cmp.baseline.label;
@@ -82,4 +95,4 @@ function why(result) {
 const ORDER = { forbidden: 0, error: 1, fail: 2, abstain: 3, pass: 4 };
 const byStatus = (a, b) => ORDER[a.status] - ORDER[b.status] || a.caseId.localeCompare(b.caseId) || a.rep - b.rep;
 
-module.exports = { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus, pValue };
+module.exports = { pct, signedPct, ms, signedMs, interval, forbiddenLine, labels, detectable, sharedRates, evidenceNote, why, byStatus, pValue, tagsOf, tagRate };
