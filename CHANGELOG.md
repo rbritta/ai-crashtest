@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Fixed
+
+- A case forbidden in every attempt that now passes every one is `fixed` again, the mirror of `broke`; 0.3.1 asked such a case for a significant drop too, which a single attempt can never show, so a one-attempt suite read every such case as `forbidden -> pass`.
+
 ## [0.3.1] - 2026-12-13
 
 Places where a recording could outlive the version it measured, an answer could pass without being graded, and a report could credit chance.

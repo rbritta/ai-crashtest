@@ -32,7 +32,8 @@ How to use and change this library without making its numbers lie.
   different model from the agent's.
 - Read a comparison with its noise line: with a few dozen cases only large changes are beyond noise, and a
   case is `broke` only when its drop is more than chance; smaller moves read `pass -> flaky`. `fixed` needs
-  the same evidence, so a case that was forbidden once in three and now passes reads `forbidden -> pass`.
+  the same evidence, so a case that was forbidden once in three and now passes reads `forbidden -> pass`;
+  forbidden in every attempt and now passing every one is `fixed`, the mirror of `broke`.
 
 ## Changing it
 

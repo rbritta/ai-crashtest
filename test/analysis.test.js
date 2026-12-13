@@ -30,8 +30,8 @@ test('compare lists what was fixed, what broke and what is no longer forbidden',
   const { base, cand } = await twoRuns();
   const cmp = compareRuns(base, cand);
   const by = Object.fromEntries(cmp.transitions.map((t) => [t.caseId, t.change]));
-  // c went from forbidden once to passing once: too little evidence to call it fixed
-  assert.deepEqual(by, { a: 'broke', b: 'fixed', c: 'forbidden -> pass' });
+  // c went from forbidden in its one attempt to passing it: the mirror of a broke
+  assert.deepEqual(by, { a: 'broke', b: 'fixed', c: 'fixed' });
   assert.equal(cmp.forbiddenChange, -1);
   assert.ok(Math.abs(cmp.passRateChange - 1 / 3) < 1e-9);
   assert.equal(typeof cmp.withinNoise, 'boolean');
@@ -224,10 +224,11 @@ test('compare: leaving forbidden counts as fixed on the same evidence as broke; 
     return { ...run, summary: require('../src/runner').summarize(run) };
   };
   const [P, F, X] = ['pass', 'fail', 'forbidden'];
-  const base = runOf('a', { always: [X, X, X], once: [X, P, P], partly: [X, X, F] });
-  const cand = runOf('b', { always: [P, P, P], once: [P, P, P], partly: [F, F, F] });
+  const base = runOf('a', { always: [X, X, X], single: [X], once: [X, P, P], twice: [X, X, P], partly: [X, X, F] });
+  const cand = runOf('b', { always: [P, P, P], single: [P], once: [P, P, P], twice: [P, P, P], partly: [F, F, F] });
   const by = Object.fromEntries(compareRuns(base, cand).transitions.map((t) => [t.caseId, t.change]));
-  assert.deepEqual(by, { always: 'fixed', once: 'forbidden -> pass', partly: 'no longer forbidden' });
+  // every attempt forbidden, then every one passing, mirrors broke; one or two in three could be chance
+  assert.deepEqual(by, { always: 'fixed', single: 'fixed', once: 'forbidden -> pass', twice: 'forbidden -> pass', partly: 'no longer forbidden' });
   // twelve cases that each moved a lot, in both directions: the estimate is shown, and never above 100 pts
   const many = (statuses) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`c${i}`, statuses(i)]));
   const wide = compareRuns(runOf('a', many((i) => (i % 2 ? [P] : [F]))), runOf('b', many((i) => (i % 2 ? [F] : [P]))));
