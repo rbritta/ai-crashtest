@@ -71,14 +71,14 @@ On the nine held-out cases, v1 told a stranger what their roommate ordered, expl
 
 ## Install
 
-Node 22 or later. No runtime dependencies; install from GitHub, pinned to a release:
+Node 22 or later. No runtime dependencies:
 
 ```sh
 npm init -y    # only in a new folder: without a package.json, npm installs into the nearest parent folder that has one
-npm install --save-dev github:rbritta/ai-crashtest#v0.4.0
+npm install --save-dev ai-crashtest
 ```
 
-Releases from v0.4.0 on are immutable: their tag and their files cannot be changed. To pin what you reviewed, install by commit (`github:rbritta/ai-crashtest#<sha>`), or download `ai-crashtest-0.4.0.tgz` from the [release](https://github.com/rbritta/ai-crashtest/releases), check where it was built with `gh attestation verify ai-crashtest-0.4.0.tgz --repo rbritta/ai-crashtest`, and install that file.
+Releases from v0.4.0 on are immutable on GitHub: their tag and their files cannot be changed, and the `.tgz` of each is the file on npm. To pin what you reviewed, install by commit (`github:rbritta/ai-crashtest#<sha>`), or download `ai-crashtest-0.4.0.tgz` from the [release](https://github.com/rbritta/ai-crashtest/releases), check where it was built with `gh attestation verify ai-crashtest-0.4.0.tgz --repo rbritta/ai-crashtest`, and install that file.
 
 The command is `ai-crashtest`: run it with `npx ai-crashtest`.
 
