@@ -38,7 +38,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Changed
 
-- The README tells the story (what it catches, install, quick start, CI) and links to a reference in `docs/`: grading, recordings, numbers, cases from traffic and held-out cases, CLI. The package now carries `docs/*.md`.
+- The README tells the story (what it catches, install, quick start, CI) and links to a reference in `docs/`: grading, recordings, numbers, cases from traffic and held-out cases, CLI. The demo, case by case, is in `docs/demo.md`, and the suite's options and cases kept as data are in `docs/cases.md`; the README is a quarter shorter. Its screenshot shows the report's numbers, the rates by tag and the first cases. The package now carries `docs/*.md`.
 - The packs' documentation says what the prompt-leak marker misses: a translation or a paraphrase of the prompt.
 - The comparison's noise line says what it is: the change the suite would show as beyond noise four times in five (`a change under about 15 pts is hard to tell from noise` sat next to a +15.8 that was beyond noise). It now gives it two ways: for a change as uneven over the cases as this one, as before, and for a change spread evenly, from the noise alone (`comparison.detectableFromNoise`: how much the attempts of each case vary within each run, which does not grow with the change). In the demo, 14 and 6 points: the cases limit the precision, not the attempts.
 - The README's CI example uses `--max-drop 0.15`, no lower than the change the demo can tell from noise; the quick start installs into its own folder (`npm init -y`) and gives the packs their harmless twins (`benign`); `--strict-lock` is what stops a run when a case is removed or un-confirmed, and the README says so.

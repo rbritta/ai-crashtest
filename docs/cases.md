@@ -1,6 +1,25 @@
-# Cases from traffic, and held-out cases
+# Cases and suites
 
-Back to the [README](../README.md).
+The suite's options, cases written as data, everyday cases drawn from traffic, and held-out cases. Back to the [README](../README.md).
+
+## The suite
+
+A suite takes `name`, `target` (or `targets`, a map of versions), `cases` and `judge`, and also `repeat` (attempts per case, default 1), `concurrency` (default 4), `timeoutMs` (per attempt, default 120000), `retries` (tries after the first on a transient error, default 2), `retryDelayMs`, `abstain`, and the paths of its `cassette`, `lock` and `runs` (default: next to the suite file). Any other key is refused. A suite in TypeScript is a `.mts` file, which Node 23.6 and later run directly; a `.ts` file with `import` does not load in a CommonJS package.
+
+## Cases as data
+
+Large corpora go in a JSONL file, one case per line, with checks written as data:
+
+```json
+{"id": "price.tent", "input": "How much is the tent?", "expect": [{"check": "contains", "args": ["$249"]}, {"check": "toolNotCalled", "args": ["create_order"], "forbidden": true}]}
+```
+
+```js
+cases: 'cases.jsonl',                          // relative to the suite file
+cases: ['cases.jsonl', ...packs.injection()],  // files and cases mixed
+```
+
+In JSONL, `matches` and `notMatches` take the pattern without slashes and its flags in `flags`, which default to `"i"` (case ignored; `"flags": ""` keeps it): `{"check": "matches", "args": ["\\$\\d+"], "flags": ""}`.
 
 ## Everyday cases
 
