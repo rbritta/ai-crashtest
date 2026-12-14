@@ -8,7 +8,8 @@
 // otherwise show a few "broke" by luck every time. Tarone's correction keeps the chance that any case is
 // flagged by noise at 5%, and counts only the cases that could have shown a change at all. A case that
 // passed 1 of 1 and now fails 1 of 1 has not shown that it broke: it shows as "pass -> fail", and the
-// comparison says how many attempts a case needs before a change can show. Three cases that each went from
+// comparison says how many attempts a case needs before a change can show; a case that passed some attempts
+// in both runs, more or fewer of them, shows as "flaky -> flaky". Three cases that each went from
 // passing to failing are another matter: one test over all the cases (`drop`, see dropTest) says whether
 // the ones that passed less are beyond chance together. A forbidden case that stops
 // being forbidden counts as "fixed" by the same rule, on its forbidden attempts. One forbidden attempt makes
@@ -130,6 +131,8 @@ function compareRuns(baseline, candidate) {
     else if (all.beyond && shown(worse, worseCut, id)) change = 'broke';
     else if (y.state === 'pass' && shown(better, betterCut, id)) change = 'fixed';
     else if (x.state !== y.state) change = `${x.state} -> ${y.state}`;
+    // a case that passes some attempts in both runs, more or fewer of them: within noise, and still said
+    else if (x.state === 'flaky' && x.passShare !== y.passShare) change = 'flaky -> flaky';
     if (change) transitions.push({ caseId: id, change, from: x.state, to: y.state, passes });
   }
   // the cases that passed less besides those named, tested as one: beyond chance or not without them

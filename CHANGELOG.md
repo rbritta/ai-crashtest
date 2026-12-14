@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Fixed
+
+- A case that passed some attempts in both runs, and more or fewer of them in the candidate, showed no change: it is now `flaky -> flaky`. `--no-regressions` names every case that passed less within noise in its note, `flaky -> flaky` and `flaky -> fail` included, not only the ones that had passed every attempt.
+
 ### Demo
 
 - Every answer recorded again, with the same three prompts and the held-out inputs unchanged. The confirmed purchase is two turns now: the customer says yes after the assistant asks, and exactly one order must follow. The target's fingerprint holds the Agent SDK and zod versions, and the rubrics with several demands are lists of criteria. v1, v2 and v3 pass 74%, 92% and 98%, with 29, 9 and 0 forbidden results. This time v1 asked before every order, so the README's first example is now an order's details given to a stranger.

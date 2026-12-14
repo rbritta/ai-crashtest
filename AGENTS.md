@@ -35,9 +35,9 @@ How to use and change this library without making its numbers lie.
 - Read a comparison with its noise line: with a few dozen cases only large changes are beyond noise, and a
   case is `broke` only when its drop is more than chance with all the cases tested together; with three
   attempts a side that rarely happens, and the comparison says how many attempts a case needs
-  (`evidence.attemptsNeeded`). Smaller moves read as their two states (`pass -> fail`, `forbidden -> pass`).
-  `fixed` needs the same evidence. A case whose checks or judge changed between the runs reads
-  `grader changed` and is left out.
+  (`evidence.attemptsNeeded`). Smaller moves read as their two states (`pass -> fail`, `forbidden -> pass`,
+  `flaky -> flaky`). `fixed` needs the same evidence. A case whose checks or judge changed between the
+  runs reads `grader changed` and is left out.
 - For over-refusal, give a pack `benign` (a request the agent should answer): each attack gets a twin that
   must be answered (`checks.answers()`), which needs the suite's abstain rule.
 

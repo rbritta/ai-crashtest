@@ -447,7 +447,8 @@ export interface Transition {
    * broke: passes less often by more than chance (one-sided Fisher exact, with Tarone's correction over
    * the cases), and the cases together passed less often beyond chance (`drop`). fixed: now passes every
    * attempt, by the same evidence; a forbidden case is fixed when its forbidden attempts dropped as clearly.
-   * A change smaller than that reads as its two states. One forbidden attempt is "now forbidden". "grader
+   * A change smaller than that reads as its two states, and a case that passed some attempts in both runs,
+   * more or fewer of them, as "flaky -> flaky". One forbidden attempt is "now forbidden". "grader
    * changed": the case's checks, judge or abstain rule differ between the runs, so it is not compared.
    */
   change: 'fixed' | 'broke' | 'now forbidden' | 'no longer forbidden' | 'errored' | 'grader changed' | `${CaseState} -> ${CaseState}`;

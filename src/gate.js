@@ -45,7 +45,9 @@ function evaluateGate({ summary, comparison }, rules = {}) {
       const errored = comparison.transitions.filter((t) => t.to === 'error' && t.from !== 'error');
       if (errored.length) failures.push(`${errored.length} case(s) of the baseline errored in every attempt, so nothing of them was graded: ${errored.map((t) => t.caseId).join(', ')}`);
       // a drop too small to tell from noise does not fail the gate, but it is said, with what it would take
-      const dropped = comparison.transitions.filter((t) => t.from === 'pass' && (t.to === 'fail' || t.to === 'flaky') && t.change.includes(' -> ') && !together.includes(t.caseId));
+      // (every case that passed less: from pass or flaky, down to flaky or fail)
+      const fell = drop ? new Set(drop.cases) : null;
+      const dropped = comparison.transitions.filter((t) => t.change.includes(' -> ') && !together.includes(t.caseId) && (fell ? fell.has(t.caseId) : t.from === 'pass' && (t.to === 'fail' || t.to === 'flaky')));
       if (dropped.length) {
         const e = comparison.evidence;
         const need = e && e.attemptsNeeded ? `; a case needs about ${e.attemptsNeeded} attempts on each side before a drop can count alone` : '';

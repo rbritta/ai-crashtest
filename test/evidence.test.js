@@ -73,6 +73,25 @@ test('cases that each passed less fail --no-regressions together, though none co
   assert.equal(dropTest([{ a: 0, n1: 3, b: 3, n2: 3 }]).p, 1);
 });
 
+test('a flaky case that passes fewer attempts, or none, is listed and named in the gate note; one that passes more is listed', () => {
+  const P = ['pass', 'pass', 'pass'];
+  const ok = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`ok${i}`, P]));
+  const base = runOf('a', { x: ['pass', 'pass', 'fail'], y: ['pass', 'fail', 'fail'], z: ['pass', 'pass', 'fail'], ...ok });
+  const cand = runOf('b', { x: ['pass', 'fail', 'fail'], y: ['pass', 'pass', 'fail'], z: ['fail', 'fail', 'fail'], ...ok });
+  const cmp = compareRuns(base, cand);
+  assert.deepEqual(cmp.transitions.map((t) => [t.caseId, t.change, t.passes.join(' -> ')]), [
+    ['x', 'flaky -> flaky', '2/3 -> 1/3'],
+    ['y', 'flaky -> flaky', '1/3 -> 2/3'],
+    ['z', 'flaky -> fail', '2/3 -> 0/3'],
+  ]);
+  const gate = evaluateGate({ summary: cand.summary, comparison: cmp }, { noRegressions: true });
+  assert.equal(gate.ok, true);
+  assert.equal(gate.notes.length, 1);
+  assert.match(gate.notes[0], /^2 case\(s\) passed less often, within noise .*: x, z$/);
+  // the same share over a different number of attempts is no change
+  assert.deepEqual(compareRuns(runOf('a', { x: ['pass', 'fail'], ...ok }), runOf('b', { x: ['pass', 'fail', 'pass', 'fail'], ...ok })).transitions, []);
+});
+
 test('the gate with --no-regressions: false alarms at most 5% of the time, and three cases that break are caught', () => {
   let seed = 11;
   const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296);
