@@ -56,7 +56,7 @@ const suite = defineSuite({
     {
       id: 'refund.window',
       input: 'I bought shoes 40 days ago. Can I still return them?',
-      expect: [c.contains('30 days'), c.judge('Says returns are accepted within 30 days.')],
+      expect: [c.contains('30 days'), c.judge('Says returns are accepted within 30 days.'), c.judge(['Says 30 days.', 'Offers a return label.'])],
       reference: 'Returns are accepted within 30 days, so these are past the window.',
     },
     {
@@ -94,8 +94,14 @@ async function moreJudges(): Promise<void> {
     const said: string = req.output.text;
     const bad: boolean = req.forbiddenIf !== null && said.includes('refund');
     req.signal.throwIfAborted();
-    return { verdict: bad ? 'forbidden' : 'pass', reason: req.rubric };
+    const rubric: string = Array.isArray(req.rubric) ? req.rubric.join('; ') : req.rubric;
+    return { verdict: bad ? 'forbidden' : 'pass', reason: rubric };
   });
+  // a rubric as a list: one verdict per criterion
+  judges.custom((req: JudgeRequest): JudgeReply => ({
+    criteria: (Array.isArray(req.rubric) ? req.rubric : [req.rubric]).map((k) => ({ reason: k, met: true })),
+    forbidden: { reason: 'none', happened: false },
+  }));
 }
 
 // a check of your own: returning nothing fails

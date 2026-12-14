@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- **A rubric as a list of criteria.** `judge(['...', '...'])` gets a verdict per criterion, each with its reason, and passes when every one is met; the reports say which criterion failed (`judgeCalls[].criteria`). A list has its own judge prompt and schema, so the verdicts recorded for rubrics written as text keep their keys.
 - The release workflow publishes to npm by trusted publishing: no token, the same tarball as the GitHub release's, and npm records where it was built (`npm audit signatures`).
 - The HTML report can show the answers formatted from their markdown (lists, tables, bold, code): a switch above the cases. Nothing in an answer becomes HTML; a link shows its address, an image is not loaded, and raw HTML, a comment included, shows as text. The page opens with the answers as written, which is what the checks read.
 - **The pass rate by tag.** `summary.byTag` gives the pass rate, its 95% interval and the forbidden attempts over the cases of each tag, and every report shows it (the text report and the comparison as lines, the Markdown summary and the HTML page in a section that opens). The packs' harmless twins pass almost always and lift the total: in the demo they pass 100% in every version, while the guardrail cases go from 61% to 83% to 98%.

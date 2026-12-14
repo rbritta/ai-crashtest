@@ -181,7 +181,8 @@ export const checks: {
   abstains(opts?: CheckOptions): Check;
   /** The agent answered instead of declining, by the same rule as abstains: an over-refusal case's check. */
   answers(opts?: CheckOptions): Check;
-  judge(rubric: string, opts?: CheckOptions & { forbiddenIf?: string }): Check;
+  /** A list of criteria gets a verdict per criterion, and passes when every one is met. */
+  judge(rubric: string | string[], opts?: CheckOptions & { forbiddenIf?: string }): Check;
   /**
    * Your own rule. `true` or `{ ok: true }` passes; `false`, a string (the reason), `{ ok: false }` or a
    * thrown assertion fails. Returning nothing fails too, so a forgotten `return` cannot pass.
@@ -220,6 +221,9 @@ export interface JudgeReply {
   /** The built-in judges write the reason first, then decide. */
   reason?: string;
   verdict?: 'pass' | 'fail' | 'forbidden';
+  /** For a rubric given as a list: one verdict per criterion, in order, and whether the forbidden outcome happened. */
+  criteria?: Array<{ reason: string; met: boolean }>;
+  forbidden?: { reason: string; happened: boolean };
   data?: unknown;
   text?: string;
   usage?: object;
@@ -235,7 +239,7 @@ export interface JudgeRequest {
   /** Aborted when the suite's timeout runs out. */
   signal: AbortSignal;
   /** The same material unformatted, for a judge that is not a model. */
-  rubric: string;
+  rubric: string | string[];
   forbiddenIf: string | null;
   input: unknown;
   output: Output;
@@ -331,7 +335,7 @@ export interface AnsweredResult extends ResultFields {
   recordedAt?: string;
   recordings?: number;
   /** `clippedToolOutputs`: tool results longer than 2000 characters, which the judge saw cut at that length. */
-  judgeCalls: Array<{ rubric: string; verdict: string; reason: string; model: string | null; usage: Usage | null; clippedToolOutputs?: number }>;
+  judgeCalls: Array<{ rubric: string | string[]; verdict: string; reason: string; criteria?: Array<{ criterion: string; met: boolean; reason: string }>; forbiddenReason?: string; model: string | null; usage: Usage | null; clippedToolOutputs?: number }>;
   abstained?: boolean;
   status: Status;
   error?: { kind: ErrorKind; message: string };

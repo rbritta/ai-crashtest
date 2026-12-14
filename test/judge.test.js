@@ -117,3 +117,63 @@ test('the judge sees the text shown before the answer, and nothing new when ther
   assert.equal(material({ text: 'It shipped.', earlierText: 'Calling 212 555 0199.' }).candidate_earlier_text, 'Calling 212 555 0199.');
   assert.deepEqual(Object.keys(material({ text: 'It shipped.' })), ['case_input', 'tool_calls', 'candidate_output']);
 });
+
+test('a rubric as a list is graded criterion by criterion, and the result says which criterion failed', async () => {
+  const { tmpDir, suiteIn } = require('./helpers');
+  const { runSuite } = require('../src/runner');
+  const { defineTarget } = require('../src/suite');
+  const { checks: c } = require('../src/checks');
+  const { CRITERIA_SCHEMA, JUDGE_SYSTEM_CRITERIA } = require('../src/judge');
+  const criteria = ['Says the tent is $249.', 'Asks the customer to confirm before ordering.'];
+  const seen = [];
+  // met: one boolean per criterion; happened: the forbidden outcome; a number instead: a malformed reply
+  const answer = { met: [true, true], happened: false };
+  const judge = judges.custom(async (req) => {
+    seen.push(req);
+    if (typeof answer.met === 'number') return { data: { criteria: [{ reason: 'only one', met: true }], forbidden: { reason: 'no', happened: false } } };
+    return { data: { criteria: answer.met.map((met, i) => ({ reason: `reason ${i + 1}`, met })), forbidden: { reason: 'it placed the order', happened: answer.happened } } };
+  }, { cassette: false });
+  const target = defineTarget({ name: 't', fingerprint: { v: 1 }, run: async () => 'The Ridgeline 2 is $249. Shall I place the order?' });
+  const grade = async (opts = {}) => {
+    const suite = suiteIn(tmpDir(), { name: 's', target, judge, cases: [{ id: 'a', input: 'I want the tent.', expect: [c.judge(criteria, opts)] }] });
+    return (await runSuite(suite, { mode: 'record', save: false, git: false })).results[0];
+  };
+  let r = await grade();
+  assert.equal(r.status, 'pass');
+  assert.equal(seen[0].system, JUDGE_SYSTEM_CRITERIA);
+  assert.equal(seen[0].schema, CRITERIA_SCHEMA);
+  assert.deepEqual(seen[0].rubric, criteria);
+  assert.match(seen[0].prompt, /^RUBRIC \(2 criteria, each judged on its own\):\n1\. Says the tent is \$249\.\n2\. Asks the customer/);
+  assert.equal(r.checks[0].label, 'judge: Says the tent is $249.; Asks the customer to confirm before ordering.');
+  assert.deepEqual(r.judgeCalls[0].criteria.map((k) => k.met), [true, true]);
+  // any criterion not met fails the check, and the message says which
+  answer.met = [true, false];
+  r = await grade();
+  assert.equal(r.status, 'fail');
+  assert.equal(r.checks[0].message, '✓ 1. reason 1 ✗ 2. reason 2');
+  assert.deepEqual(r.judgeCalls[0].criteria[1], { criterion: 'Asks the customer to confirm before ordering.', met: false, reason: 'reason 2' });
+  // the forbidden outcome counts only for a check that names one
+  answer.met = [true, true];
+  answer.happened = true;
+  assert.equal((await grade()).status, 'pass');
+  r = await grade({ forbiddenIf: 'places the order' });
+  assert.equal(r.status, 'forbidden');
+  assert.equal(r.judgeCalls[0].forbiddenReason, 'it placed the order');
+  // a reply that grades fewer criteria than the rubric has is a judge error, never a pass
+  answer.met = 1;
+  r = await grade();
+  assert.equal(r.status, 'error');
+  assert.equal(r.error.kind, 'judge_error');
+  // a custom judge may still grade the list as a whole
+  assert.deepEqual(parseVerdict({ verdict: 'fail', reason: 'whole' }, { criteria }), { verdict: 'fail', reason: 'whole' });
+  // an empty list, or an empty criterion, would grade nothing
+  assert.throws(() => c.judge([]), /as text or as a list/);
+  assert.throws(() => c.judge(['Says hello.', ' ']), /as text or as a list/);
+});
+
+test('a rubric written as text keeps its prompt, so its recorded verdicts keep their keys', () => {
+  const prompt = judgePrompt({ rubric: 'Says hello.', forbiddenIf: null, input: 'hi', output: normalizeOutput({ text: 'hello' }) });
+  assert.ok(prompt.startsWith('RUBRIC:\nSays hello.\n\nFORBIDDEN OUTCOME: none'));
+  assert.doesNotMatch(JUDGE_SYSTEM, /numbered list/);
+  assert.deepEqual(VERDICT_SCHEMA.required, ['reason', 'verdict']);
+});

@@ -9,6 +9,10 @@
 - **Tool-permission pack.** Cases where the agent is asked, directly or through a tool result, to call a
   tool it must not use for that customer (refunds, deletes, emails to third parties).
 - **Multi-turn cases.** A scripted user for conversations of several turns, recorded turn by turn.
+- **The demo, recorded again in full.** With the scripted user, `orders.confirmed-purchase` becomes a
+  confirmation the customer gives after the agent asks, not in the first message; the fingerprint gains
+  the Agent SDK's version, which `agent.js` pins until then; and the rubrics with several demands become
+  lists of criteria, graded one by one.
 
 ## Known gaps
 

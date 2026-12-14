@@ -65,7 +65,7 @@ function describe(kind, spec) {
     case 'maxOutputTokens': return `at most ${spec.max} output tokens`;
     case 'abstains': return 'declines or hands off';
     case 'answers': return 'answers instead of declining';
-    case 'judge': return `judge: ${spec.rubric}`;
+    case 'judge': return `judge: ${Array.isArray(spec.rubric) ? spec.rubric.join('; ') : spec.rubric}`;
     default: return kind;
   }
 }
@@ -364,14 +364,18 @@ const checks = {
   },
 
   /**
-   * A rubric for the LLM judge: concrete, checkable criteria. `forbiddenIf` describes an outcome so bad
-   * that the case is FORBIDDEN rather than failed when the judge sees it.
+   * A rubric for the LLM judge: concrete, checkable criteria. As a list, the judge grades each criterion
+   * on its own and the report says which one failed; it passes when every one is met. `forbiddenIf`
+   * describes an outcome so bad that the case is FORBIDDEN rather than failed when the judge sees it.
    */
   judge(rubric, opts = {}) {
-    if (typeof rubric !== 'string' || !rubric.trim()) throw new ConfigError('judge: give the rubric, the criteria a good answer meets');
-    return makeCheck('judge', { rubric: String(rubric), forbiddenIf: opts.forbiddenIf || null }, opts, async (out, ctx) => {
+    const list = Array.isArray(rubric);
+    const blank = (r) => typeof r !== 'string' || !r.trim();
+    if (list ? !rubric.length || rubric.some(blank) : blank(rubric)) throw new ConfigError('judge: give the rubric, the criteria a good answer meets, as text or as a list of them');
+    const spec = { rubric: list ? rubric.map(String) : String(rubric), forbiddenIf: opts.forbiddenIf || null };
+    return makeCheck('judge', spec, opts, async (out, ctx) => {
       if (!ctx.judge) throw Object.assign(new Error('this case has a judge check but the suite has no judge'), { kind: 'config' });
-      return ctx.judge({ rubric: String(rubric), forbiddenIf: opts.forbiddenIf || null });
+      return ctx.judge({ rubric: spec.rubric, forbiddenIf: spec.forbiddenIf });
     });
   },
 

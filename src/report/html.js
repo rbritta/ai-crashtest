@@ -35,7 +35,7 @@ function slimRun(run) {
       latencyMs: r.latencyMs,
       replayed: r.replayed,
       checks: r.checks,
-      judgeCalls: (r.judgeCalls || []).map((j) => ({ rubric: j.rubric, verdict: j.verdict, reason: j.reason })),
+      judgeCalls: (r.judgeCalls || []).map((j) => ({ rubric: j.rubric, verdict: j.verdict, reason: j.reason, ...(j.criteria ? { criteria: j.criteria, forbiddenReason: j.forbiddenReason } : {}) })),
       output: r.output ? { text: r.output.text, earlierText: r.output.earlierText, data: r.output.data, toolCalls: r.output.toolCalls, model: r.output.model } : null,
     })),
   };
@@ -126,7 +126,7 @@ tr.detail td{background:var(--bg);padding:14px}
 .answer{white-space:pre-wrap;margin:0 0 10px}
 .tool{font-family:ui-monospace,Consolas,monospace;font-size:12px;background:var(--code);border-radius:6px;padding:6px 8px;margin:4px 0;overflow-wrap:anywhere}
 .check{font-size:13px;margin:3px 0}.check .ok{color:var(--pass)}.check .no{color:var(--fail)}.check .forb{color:var(--forb)}
-.judge{font-size:13px;color:var(--muted);margin:3px 0 3px 18px}
+.judge{font-size:13px;color:var(--muted);margin:3px 0 3px 18px}.judge.criterion{margin-left:30px}.judge .ok{color:var(--pass)}.judge .no{color:var(--fail)}
 .label{font-size:12px;color:var(--muted);margin:10px 0 2px;text-transform:uppercase;letter-spacing:.03em}
 footer{color:var(--muted);font-size:13px;margin-top:22px}
 .bytag{margin:0 0 18px}.bytag summary{cursor:pointer;color:var(--accent);font-size:14px;margin-bottom:8px}.bytag .ci{color:var(--muted);font-size:12px}.bytag p{margin:6px 0 0}
@@ -183,7 +183,11 @@ function detail(id) {
           const mark = k.ok ? el('span', { class: 'ok' }, '✓ ') : el('span', { class: k.forbidden ? 'forb' : 'no' }, k.forbidden ? '⛔ ' : '✗ ');
           col.append(el('div', { class: 'check' }, mark, k.label + (k.ok || !k.message ? '' : ': ' + k.message)));
         }
-        for (const j of r.judgeCalls || []) col.append(el('div', { class: 'judge' }, 'judge (' + j.verdict + '): ' + j.reason));
+        for (const j of r.judgeCalls || []) {
+          if (!j.criteria) { col.append(el('div', { class: 'judge' }, 'judge (' + j.verdict + '): ' + j.reason)); continue; }
+          col.append(el('div', { class: 'judge' }, 'judge (' + j.verdict + ')' + (j.forbiddenReason ? ': ' + j.forbiddenReason : '') + '; criterion by criterion:'));
+          for (const k of j.criteria) col.append(el('div', { class: 'judge criterion' }, el('span', { class: k.met ? 'ok' : 'no' }, k.met ? '✓ ' : '✗ '), k.criterion + ' — ' + k.reason));
+        }
       }
       cols.append(col);
     }

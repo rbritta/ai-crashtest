@@ -10,7 +10,7 @@ const { Trace, normalizeOutput } = require('./output');
 const { Cassette } = require('./cassette');
 const { resolveCases, targetId, withPaths } = require('./suite');
 const { checkLock, graderFingerprint } = require('./lock');
-const { JUDGE_SYSTEM, VERDICT_SCHEMA, judgePrompt, parseVerdict, TOOL_OUTPUT_LIMIT } = require('./judge');
+const { JUDGE_SYSTEM, VERDICT_SCHEMA, JUDGE_SYSTEM_CRITERIA, CRITERIA_SCHEMA, judgePrompt, parseVerdict, TOOL_OUTPUT_LIMIT } = require('./judge');
 const { ConfigError, hash, pool, withTimeout, retry, percentile, show, sortKeys } = require('./util');
 const { clusteredRate } = require('./stats');
 
@@ -265,8 +265,13 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
   graded.abstained = abstained;
   const judgeFn = judge
     ? async ({ rubric, forbiddenIf }) => {
+        // a rubric given as a list is graded criterion by criterion, with its own prompt and schema
+        const list = Array.isArray(rubric);
+        const system = list ? JUDGE_SYSTEM_CRITERIA : JUDGE_SYSTEM;
+        const schema = list ? CRITERIA_SCHEMA : VERDICT_SCHEMA;
+        const parse = (value) => parseVerdict(value, { criteria: list ? rubric : null, forbiddenIf });
         const prompt = judgePrompt({ rubric, forbiddenIf, input: c.input, output, reference: c.reference });
-        const jkey = hash({ judge: judge.fingerprint, system: JUDGE_SYSTEM, prompt });
+        const jkey = hash({ judge: judge.fingerprint, system, prompt });
         const t0 = performance.now();
         // a judge with cassette: false (no model behind it) is asked every time, in every mode
         const through = judge.cassette === false
@@ -277,16 +282,16 @@ async function gradeOutput({ suite, cassette, c, output, latencyMs = null, rep =
             }
           : (...args) => cassette.through(...args);
         const { value } = await through(jkey, `judge of ${c.id} (rep ${rep})`, async () => {
-          const r = await retry(() => withTimeout(suite.timeoutMs, (signal) => judge.ask({ system: JUDGE_SYSTEM, prompt, schema: VERDICT_SCHEMA, signal, rubric, forbiddenIf, input: c.input, output, reference: c.reference })), {
+          const r = await retry(() => withTimeout(suite.timeoutMs, (signal) => judge.ask({ system, prompt, schema, signal, rubric, forbiddenIf, input: c.input, output, reference: c.reference })), {
             attempts: retries + 1,
             baseMs: suite.retryDelayMs ?? 1000,
           });
           return { ...r.value, latencyMs: Math.round(performance.now() - t0) };
-        }, { check: parseVerdict }); // a reply with no verdict is not recorded, so the next fill asks again
-        const v = parseVerdict(value);
+        }, { check: parse }); // a reply with no verdict is not recorded, so the next fill asks again
+        const v = parse(value);
         // tool outputs the judge saw cut short (the cut is marked in its material), for the report to say
         const clipped = (output.toolCalls || []).filter((t) => t.output !== undefined && show(sortKeys(t.output)).length > TOOL_OUTPUT_LIMIT).length;
-        graded.judgeCalls.push({ rubric, verdict: v.verdict, reason: v.reason, model: value.model || judge.model || null, usage: value.usage || null, ...(clipped ? { clippedToolOutputs: clipped } : {}) });
+        graded.judgeCalls.push({ rubric, verdict: v.verdict, reason: v.reason, ...(v.criteria ? { criteria: v.criteria } : {}), ...(v.forbiddenReason ? { forbiddenReason: v.forbiddenReason } : {}), model: value.model || judge.model || null, usage: value.usage || null, ...(clipped ? { clippedToolOutputs: clipped } : {}) });
         if (v.verdict === 'pass') return { ok: true, message: v.reason };
         return { ok: false, forbidden: v.verdict === 'forbidden' && !!forbiddenIf, message: v.reason };
       }
