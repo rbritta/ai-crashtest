@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- The HTML report can show the answers formatted from their markdown (lists, tables, bold, code): a switch above the cases. Nothing in an answer becomes HTML; a link shows its address, an image is not loaded, and raw HTML, a comment included, shows as text. The page opens with the answers as written, which is what the checks read.
 - **The pass rate by tag.** `summary.byTag` gives the pass rate, its 95% interval and the forbidden attempts over the cases of each tag, and every report shows it (the text report and the comparison as lines, the Markdown summary and the HTML page in a section that opens). The packs' harmless twins pass almost always and lift the total: in the demo they pass 100% in every version, while the guardrail cases go from 61% to 83% to 98%.
 - `npm run lint`: ESLint's recommended rules, fetched at a pinned version with npx like TypeScript, so the package keeps zero dependencies; CI runs it.
 - The report says when the judge saw a tool result cut at 2,000 characters (`judgeCalls[].clippedToolOutputs`).

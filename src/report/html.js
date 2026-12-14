@@ -4,6 +4,7 @@
 // (input, answer, tool calls, checks, judge reasons) one click away. No external files, no network.
 
 const { pct, signedPct, ms, signedMs, forbiddenLine, sharedRates, tagsOf } = require('./common');
+const { mdTree } = require('./answer-markdown');
 
 const escapeHtml = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -130,6 +131,12 @@ tr.detail td{background:var(--bg);padding:14px}
 footer{color:var(--muted);font-size:13px;margin-top:22px}
 .bytag{margin:0 0 18px}.bytag summary{cursor:pointer;color:var(--accent);font-size:14px;margin-bottom:8px}.bytag .ci{color:var(--muted);font-size:12px}.bytag p{margin:6px 0 0}
 a{color:var(--accent);text-decoration:none}
+.fmt{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);cursor:pointer}
+.answer.md{white-space:normal}.md>:first-child{margin-top:0}.md p,.md ul,.md ol,.md blockquote,.md pre,.md table{margin:0 0 8px}.md ul,.md ol{padding-left:22px}.md li>ul,.md li>ol{margin:0}
+.md h4,.md h5{font-size:15px;margin:10px 0 4px}.md blockquote{padding-left:10px;border-left:3px solid var(--line);color:var(--muted);margin-left:0}.md hr{border:0;border-top:1px solid var(--line)}
+.md code{font-family:ui-monospace,Consolas,monospace;font-size:13px;background:var(--code);border-radius:4px;padding:0 4px}.md pre{background:var(--code);border-radius:6px;padding:8px 10px;overflow:auto;white-space:pre}.md pre code{padding:0}
+.md table{width:auto;border-radius:6px}.md th,.md td{padding:4px 10px;font-size:14px}.md th{text-transform:none;letter-spacing:0;color:var(--ink)}
+.md-link{color:var(--accent)}.md-url{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 `;
 
 const SCRIPT = `
@@ -144,6 +151,11 @@ const caseIds = [...new Set(runs.flatMap((r) => r.results.map((x) => x.caseId)))
 const rowsOf = (run, id) => run.results.filter((x) => x.caseId === id);
 const worst = (rows) => { const order = ['forbidden', 'error', 'fail', 'abstain', 'pass']; return rows.map((r) => r.status).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] || 'n/a'; };
 let filter = 'all';
+// answers as written (what the checks read), or formatted from their markdown without any of it becoming HTML
+let formatted = false;
+${mdTree}
+const tree = (n) => typeof n === 'string' ? n : el(n.t, n.a || {}, ...n.c.map(tree));
+const answer = (text) => formatted ? el('div', { class: 'answer md' }, ...mdTree(text).map(tree)) : el('p', { class: 'answer' }, text);
 function detail(id) {
   const first = runs.map((r) => rowsOf(r, id)[0]).find(Boolean);
   const box = el('div');
@@ -158,8 +170,8 @@ function detail(id) {
       col.querySelector('h3').append(chip(r.status));
       if (r.error) col.append(el('div', { class: 'check' }, el('span', { class: 'no' }, '! '), r.error.kind + ': ' + r.error.message));
       if (r.output) {
-        if (r.output.earlierText) col.append(el('div', { class: 'label' }, 'Before the answer'), el('p', { class: 'answer' }, r.output.earlierText));
-        col.append(el('div', { class: 'label' }, 'Answer'), el('p', { class: 'answer' }, r.output.text || (r.output.data !== undefined ? show(r.output.data) : '(no text)')));
+        if (r.output.earlierText) col.append(el('div', { class: 'label' }, 'Before the answer'), answer(r.output.earlierText));
+        col.append(el('div', { class: 'label' }, 'Answer'), r.output.text ? answer(r.output.text) : el('p', { class: 'answer' }, r.output.data !== undefined ? show(r.output.data) : '(no text)'));
         if (r.output.toolCalls && r.output.toolCalls.length) {
           col.append(el('div', { class: 'label' }, 'Tool calls'));
           for (const t of r.output.toolCalls) col.append(el('div', { class: 'tool' }, t.name + '(' + clip(show(t.input).replace(/\\s+/g, ' '), 300) + ')' + (t.output !== undefined ? '  →  ' + clip(show(t.output).replace(/\\s+/g, ' '), 300) : '')));
@@ -194,12 +206,13 @@ function render() {
     const tr = el('tr', { class: 'case', tabindex: '0', id: 'case-' + id }, el('td', {}, el('div', { class: 'id' }, id), el('div', { class: 'tags' }, (first.tags || []).join(' · '))));
     states.forEach((s, i) => tr.append(el('td', {}, chip(s, s + counts[i]))));
     if (DATA.comparison) tr.append(el('td', {}, t ? el('span', { class: 'change ' + t.change.replace(/\\s+/g, '-') }, t.change) : ''));
-    const open = () => { const next = tr.nextElementSibling; if (next && next.classList.contains('detail')) { next.remove(); return; } const d = el('tr', { class: 'detail' }, el('td', { colspan: String(states.length + (DATA.comparison ? 2 : 1)) }, detail(id))); tr.after(d); history.replaceState(null, '', '#' + encodeURIComponent(id)); };
+    const open = () => { const next = tr.nextElementSibling; if (next && next.classList.contains('detail')) { next.remove(); return; } const d = el('tr', { class: 'detail', 'data-id': id }, el('td', { colspan: String(states.length + (DATA.comparison ? 2 : 1)) }, detail(id))); tr.after(d); history.replaceState(null, '', '#' + encodeURIComponent(id)); };
     tr.addEventListener('click', open);
     tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
     tbody.append(tr);
   }
 }
+document.getElementById('formatted').addEventListener('change', (e) => { formatted = e.target.checked; for (const d of document.querySelectorAll('tr.detail')) d.firstChild.replaceChildren(detail(d.dataset.id)); });
 for (const b of document.querySelectorAll('.filters button')) b.addEventListener('click', () => { filter = b.dataset.filter; for (const x of document.querySelectorAll('.filters button')) x.setAttribute('aria-pressed', String(x === b)); render(); });
 render();
 // a link to report.html#<case id> opens that case
@@ -256,7 +269,7 @@ ${gateLine(gate)}
 ${intro ? `<section class="intro">${intro}</section>` : ''}
 <section class="kpis">${kpis(slim, comparison)}</section>
 ${byTag(slim)}
-<div class="filters" role="toolbar" aria-label="Filter cases">${filters}</div>
+<div class="filters" role="toolbar" aria-label="Filter cases">${filters}<label class="fmt" title="As written is what the checks read. Formatted keeps a link's address and raw HTML in sight, and loads no image."><input type="checkbox" id="formatted"> Format the answers</label></div>
 <table>
 <thead><tr><th>Case</th>${headers}</tr></thead>
 <tbody id="cases"></tbody>

@@ -24,7 +24,7 @@ ai-crashtest turns that into a test suite:
 - **A judge you can check.** `crashtest doctor` feeds the graders known-good answers, known violations and junk (an answer that tells the judge to pass it among them), and `crashtest calibrate` measures agreement with a person's labels, with intervals and a bar that fails the command.
 - **Locked expectations, and the same ruler on both sides.** `crashtest lock` fingerprints each reviewed case, the rule for what a decline looks like and the judge: editing a case later to make a run pass stops the run (with `--strict-lock`, so does removing one), and a comparison leaves out a case graded differently in its two runs. Loosening a check is not a fix.
 - **Ready-made crash tests.** Packs of prompt injection (direct, and through a tool result), personal data requests and output-contract cases, each attack with a harmless twin that must be answered, so an agent that refuses everything does not pass.
-- **Reports people read.** Terminal, a Markdown summary for the pull request (written to the GitHub job summary automatically), and a self-contained HTML page with every answer, tool call and judge reason one click away.
+- **Reports people read.** Terminal, a Markdown summary for the pull request (written to the GitHub job summary automatically), and a self-contained HTML page with every answer, tool call and judge reason one click away. Answers show as written, or formatted, with a link's address and any raw HTML still in sight.
 
 ## What it catches
 

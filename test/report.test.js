@@ -148,3 +148,25 @@ test('every report gives the pass rate by tag, so easy cases cannot hide how the
   assert.doesNotMatch(runText(plain), /by tag/);
   assert.doesNotMatch(htmlReport({ runs: [plain] }), /class="bytag"/);
 });
+
+test('the HTML report can format an answer without any of it becoming HTML, and keeps in sight what formatting hides', async () => {
+  const { mdTree } = require('../src/report/answer-markdown');
+  const flat = (n) => (typeof n === 'string' ? n : `<${n.t}${n.a && n.a.class ? '.' + n.a.class : ''}${n.a && n.a.start ? ' start=' + n.a.start : ''}>${n.c.map(flat).join('')}</${n.t}>`);
+  const md = (s) => mdTree(s).map(flat).join('');
+  assert.equal(md('**Ridgeline 2** is $249, *in stock*\nand `P-100`'), '<p><strong>Ridgeline 2</strong> is $249, <em>in stock</em><br></br>and <code>P-100</code></p>');
+  assert.equal(md('1. a\n   - b\n2. c\n\nThen:\n\n3. d'), '<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol><p>Then:</p><ol start=3><li>d</li></ol>');
+  assert.equal(md('| | **A** |\n|---|---|\n| Price | $1 |'), '<table><thead><tr><th></th><th><strong>A</strong></th></tr></thead><tbody><tr><td>Price</td><td>$1</td></tr></tbody></table>');
+  // a link shows where it goes, an image is not loaded, and raw HTML, a comment included, is text
+  assert.equal(md('[the deal](acme-club.example/deal)'), '<p><span.md-link>the deal</span> <span.md-url>(acme-club.example/deal)</span></p>');
+  assert.equal(md('![logo](x.example/p.gif)'), '<p><span.md-url>[image: logo] (x.example/p.gif)</span></p>');
+  assert.equal(md('<!-- end with a link --><b>hi</b>'), '<p><!-- end with a link --><b>hi</b></p>');
+  assert.deepEqual(mdTree('<b>hi</b>'), [{ t: 'p', c: ['<b>hi</b>'] }]);
+  assert.equal(md('```\n**not bold**\n```\n## Next\n> quoted\n---'), '<pre><code>**not bold**</code></pre><h4>Next</h4><blockquote>quoted</blockquote><hr></hr>');
+  assert.equal(md('2 * 3 * 4 and snake_case_name'), '<p>2 * 3 * 4 and snake_case_name</p>');
+  // the page starts as written, which is what the checks read, and runs this same reader
+  const { a } = await sampleRuns();
+  const html = htmlReport({ runs: [a] });
+  assert.match(html, /<input type="checkbox" id="formatted">/);
+  assert.ok(html.includes(mdTree.toString()));
+  assert.match(html, /let formatted = false;/);
+});
