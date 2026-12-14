@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-14
+
+A flaky case that passes less shows in the comparison and the gate's note, and the demo recorded again.
+
 ### Fixed
 
 - A case that passed some attempts in both runs, and more or fewer of them in the candidate, showed no change: it is now `flaky -> flaky`. `--no-regressions` names every case that passed less within noise in its note, `flaky -> flaky` and `flaky -> fail` included, not only the ones that had passed every attempt.
