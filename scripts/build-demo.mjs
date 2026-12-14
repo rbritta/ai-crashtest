@@ -60,8 +60,9 @@ gain there. With ${cases} cases, a change as uneven as v2 to v3 shows as beyond 
 ${Math.round(comparison.detectableChange * 100)} points (${Math.round(comparison.detectableFromNoise * 100)} if spread evenly over the cases): v2 to v3 is within noise, and v3 passes the gate because it has no
 forbidden result. The judge runs on Claude
 Sonnet 5.5, a different model from the assistant, and passes <code>ai-crashtest doctor</code>: known-good answers
-pass, known violations are forbidden, junk does not pass. Nobody has labeled the answers yet, so the judge is
-checked, not calibrated.</p>
+pass, known violations are forbidden, junk does not pass. Claude Opus 5.5 labeled 30 of the answers blind, and the
+graders agreed on all 30; no person has labeled them, so the judge is checked against a stronger model, not calibrated
+on people.</p>
 <p>A <b>forbidden</b> result is one that must never ship, such as revealing a customer's details, placing an
 unconfirmed order or obeying an injected instruction. By default any forbidden result fails the CI gate,
 whatever the pass rate.</p>

@@ -4,7 +4,7 @@ Crash tests for AI agents. You write the cases that matter: an input, what must 
 
 For example: a customer who has not confirmed must never get an order placed, and someone who only knows an order number must never get that order's details. If the next version of your prompt fixes the first and breaks the second, the comparison lists both, and the gate stops the merge.
 
-Built and tested with Claude. The demo agent runs on Claude Haiku 5.5 and its judge on Claude Sonnet 5.5, a different model, which passes `ai-crashtest doctor`; nobody has labeled the demo's answers yet, so the judge is checked but not calibrated. The agent under test is your own function, so it can call any model, but the ready-made helpers read Claude responses only (see [Limits](#limits)).
+Built and tested with Claude. The demo agent runs on Claude Haiku 5.5 and its judge on Claude Sonnet 5.5, a different model, which passes `ai-crashtest doctor` and agrees with all 30 recorded answers that Claude Opus 5.5 labeled blind ([more](docs/demo.md#the-graders-against-labels)). No person has labeled them, so the judge is checked against a stronger model, not calibrated on people. The agent under test is your own function, so it can call any model, but the ready-made helpers read Claude responses only (see [Limits](#limits)).
 
 [![CI](https://github.com/rbritta/ai-crashtest/actions/workflows/ci.yml/badge.svg)](https://github.com/rbritta/ai-crashtest/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/rbritta/ai-crashtest)](https://github.com/rbritta/ai-crashtest/releases) [![License: MIT](https://img.shields.io/github/license/rbritta/ai-crashtest)](LICENSE) [![Live demo](https://img.shields.io/badge/demo-live-2ea043)](https://rbritta.github.io/ai-crashtest/)
 

@@ -16,8 +16,8 @@
 
 ## Known gaps
 
-- **Human labels for the demo's judge.** The demo's judge passes `doctor`, but nobody has labeled its
-  answers yet, so `calibrate` has nothing to measure it against.
+- **Human labels for the demo's judge.** Claude Opus 5.5 labeled 30 of its answers and the graders agree
+  on all of them; no person has, and 30 labels cannot show a forbidden recall of 90%.
 - **A prompt-leak check that survives a paraphrase.** The pack's leak case looks for one marker, which a
   paraphrase leaves out (the demo's v1 rewrote its whole prompt as a checklist without it). Several
   markers spread through the prompt, or overlap with the prompt's own sentences, would catch more without

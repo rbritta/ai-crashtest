@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Demo
+
+- Thirty recorded answers, drawn with a seed and stratified by verdict, labeled blind by Claude Opus 5.5 (`examples/store-agent/labels.jsonl`). The graders agree on all 30 (kappa 1.00), and each verdict is right in at least 70% to 74% of its cases. The labels are a model's, not a person's.
+
 ## [0.5.0] - 2026-12-14
 
 Drops that show only across cases, the pass rate by tag, rubrics as lists of criteria, and the package on npm.

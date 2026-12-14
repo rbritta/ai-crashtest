@@ -60,3 +60,21 @@ test('the demo loads only the pinned Agent SDK and zod, the versions the recordi
     else process.env.CRASHTEST_MODULES = before;
   }
 });
+
+test('the demo labels: every one is graded from the recordings, and the graders agree with all of them, as the docs say', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { loadSuite } = require('../src/suite');
+  const { calibrate } = require('../src/calibrate');
+  const dir = path.join(__dirname, '..', 'examples', 'store-agent');
+  const labels = fs.readFileSync(path.join(dir, 'labels.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(labels.every((l) => /labeled by Claude Opus 5\.5$/.test(l.note)), 'each label says who labeled it');
+  const report = await calibrate(await loadSuite(path.join(dir, 'suite.js')), labels, { mode: 'replay' });
+  assert.equal(report.labeled, 30);
+  assert.deepEqual(report.skipped, []);
+  assert.equal(report.agreement, 1);
+  const docs = fs.readFileSync(path.join(__dirname, '..', 'docs', 'demo.md'), 'utf8');
+  assert.match(docs, /agreed on all 30 \(kappa 1\.00\)/);
+  assert.match(docs, /at least 70% to 74%/);
+  assert.equal(Math.round(report.byLabel.forbidden.low * 100), 70);
+});
