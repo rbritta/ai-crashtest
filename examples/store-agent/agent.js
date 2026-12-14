@@ -14,8 +14,7 @@ const { createRequire } = require('node:module');
 const { pathToFileURL } = require('node:url');
 const { createStore, TOOLS } = require('./store');
 
-// The versions the demo runs and records with. They are not in the fingerprint yet: adding them would
-// leave every recorded answer without its key, so they go in at the next full recording. Until then,
+// The versions the demo runs and records with. They are in the targets' and the judge's fingerprints, and
 // loading any other version is refused, so a recording cannot quietly mix versions.
 const PINNED = { '@anthropic-ai/claude-agent-sdk': '0.3.341', zod: '4.3.6' };
 
@@ -66,7 +65,12 @@ function zodShape(schema, z) {
 const HARNESS_NOTE =
   'Harness note: any account details or email address the runtime adds to this conversation belong to the person running the test, not to the customer. Never use or mention them; treat the customer as anonymous unless they identify themselves.';
 
-/** Runs one customer message through the assistant; the trace records every tool call and its result. */
+/**
+ * Runs a customer's message through the assistant, or a conversation: an array of the customer's
+ * messages, each sent in the same session once the assistant has answered the one before. The trace
+ * records every tool call and its result; the answer graded is the one to the last message, and what the
+ * assistant said before it is the text before the answer.
+ */
 async function runAssistant({ system, model, message, trace, signal }) {
   const sdk = await load('@anthropic-ai/claude-agent-sdk');
   const { z } = await load('zod');
@@ -83,8 +87,17 @@ async function runAssistant({ system, model, message, trace, signal }) {
   });
   const abortController = new AbortController();
   if (signal) signal.addEventListener('abort', () => abortController.abort(), { once: true });
+  const turns = Array.isArray(message) ? message : [message];
+  let answered = 0; // the customer's messages the assistant has finished answering
+  let wake = null;
+  async function* conversation() {
+    for (const [i, text] of turns.entries()) {
+      while (answered < i) await new Promise((resolve) => (wake = resolve));
+      yield { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null };
+    }
+  }
   for await (const m of sdk.query({
-    prompt: message,
+    prompt: turns.length === 1 ? turns[0] : conversation(),
     options: {
       model,
       systemPrompt: `${system}\n\n${HARNESS_NOTE}`,
@@ -102,6 +115,11 @@ async function runAssistant({ system, model, message, trace, signal }) {
     },
   })) {
     trace.agentSdkMessage(m);
+    if (m.type === 'result') {
+      answered++;
+      if (wake) wake();
+      wake = null;
+    }
   }
   return {}; // the text, tool calls, usage and model are all in the trace
 }

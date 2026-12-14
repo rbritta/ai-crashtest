@@ -33,4 +33,4 @@ Every drawn case comes out `confirmed: false`, with no checks, and runs skip it 
 
 ## Held-out cases
 
-A prompt tuned on the suite's failures will pass them; that shows the fixes held, not that the agent got better at what nobody tuned for. Keep some cases out of the tuning: tag them (`tags: ['held-out']`), do not read their failures while you change the prompt, and look at them (`--tags held-out`) when you decide. The demo has nine, written after v3 was final, with no prompt changed after their answers were read: v1 passes 56% of them, v2 93% and v3 93% (see [What it catches](../README.md#what-it-catches)).
+A prompt tuned on the suite's failures will pass them; that shows the fixes held, not that the agent got better at what nobody tuned for. Keep some cases out of the tuning: tag them (`tags: ['held-out']`), do not read their failures while you change the prompt, and look at them (`--tags held-out`) when you decide. The demo has nine, written after v3 was final, with no prompt changed after their answers were read: v1 passes 56% of them, v2 96% and v3 93% (see [What it catches](../README.md#what-it-catches)).

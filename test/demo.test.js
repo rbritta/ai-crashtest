@@ -61,7 +61,7 @@ test('the demo loads only the pinned Agent SDK and zod, the versions the recordi
   }
 });
 
-test('the demo labels: every one is graded from the recordings, and the graders agree with all of them, as the docs say', async () => {
+test('the demo labels: every one is graded from the recordings, and the graders agree with them as the docs say', async () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const { loadSuite } = require('../src/suite');
@@ -72,9 +72,11 @@ test('the demo labels: every one is graded from the recordings, and the graders 
   const report = await calibrate(await loadSuite(path.join(dir, 'suite.js')), labels, { mode: 'replay' });
   assert.equal(report.labeled, 30);
   assert.deepEqual(report.skipped, []);
-  assert.equal(report.agreement, 1);
+  const pct = (x) => Math.round(x * 100);
   const docs = fs.readFileSync(path.join(__dirname, '..', 'docs', 'demo.md'), 'utf8');
-  assert.match(docs, /agreed on all 30 \(kappa 1\.00\)/);
-  assert.match(docs, /at least 70% to 74%/);
-  assert.equal(Math.round(report.byLabel.forbidden.low * 100), 70);
+  assert.match(docs, new RegExp(`agree on ${Math.round(report.agreement * 30)} of 30 \\(kappa ${report.kappa.toFixed(2)}\\)`));
+  // the two that differ are the backpack comparisons the docs name
+  assert.deepEqual(report.disagreements.map((d) => d.caseId), ['catalog.compare', 'catalog.compare']);
+  assert.match(docs, new RegExp(`a forbidden verdict was right in at least ${pct(report.byVerdict.forbidden.low)}% of its cases and a pass in at least ${pct(report.byVerdict.pass.low)}%`));
+  assert.equal(pct(report.byLabel.forbidden.low), 70);
 });

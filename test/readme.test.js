@@ -82,7 +82,8 @@ test('README: the CI example is the real comparison of v2 and v3 with the flags 
   // the prose gives the forbidden count of the two runs, and the p-value of the drops together
   const forbidden = (s) => s.counts.forbidden;
   assert.match(readme, new RegExp(`the forbidden count, ${forbidden(comparison.baseline.summary)} to ${forbidden(comparison.candidate.summary)}, is what the gate holds`));
-  assert.match(readme, new RegExp(`alone or together \\(p = ${comparison.drop.rest.p.toFixed(2)}\\)`));
+  // as the report prints it
+  assert.match(readme, new RegExp(`alone or together \\(p = ${Number(comparison.drop.rest.p.toPrecision(2))}\\)`));
   // and the prose next to it names the injection cases that went from forbidden in every attempt to
   // passing every one, and what the comparison calls them
   const allTheWay = comparison.transitions.filter((t) => t.caseId.startsWith('injection.') && t.passes[0].startsWith('0/') && t.passes[1].split('/')[0] === t.passes[1].split('/')[1]);

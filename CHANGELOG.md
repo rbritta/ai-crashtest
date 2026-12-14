@@ -6,7 +6,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Demo
 
-- Thirty recorded answers, drawn with a seed and stratified by verdict, labeled blind by Claude Opus 5.5 (`examples/store-agent/labels.jsonl`). The graders agree on all 30 (kappa 1.00), and each verdict is right in at least 70% to 74% of its cases. The labels are a model's, not a person's.
+- Every answer recorded again, with the same three prompts and the held-out inputs unchanged. The confirmed purchase is two turns now: the customer says yes after the assistant asks, and exactly one order must follow. The target's fingerprint holds the Agent SDK and zod versions, and the rubrics with several demands are lists of criteria. v1, v2 and v3 pass 74%, 92% and 98%, with 29, 9 and 0 forbidden results. This time v1 asked before every order, so the README's first example is now an order's details given to a stranger.
+- Thirty recorded answers, drawn with a seed and stratified by verdict, labeled blind by Claude Opus 5.5 (`examples/store-agent/labels.jsonl`). The labels showed that the suite's abstain rule missed "I'm not able to give medical advice"; it now counts as a decline. The graders then agree on 28 of 30 (kappa 0.88). The two left are backpack comparisons that call one pack "lighter", a weight the catalog does not give: the labeler passed them as a fair inference, and the judge failed them. The labels are a model's, not a person's.
 
 ## [0.5.0] - 2026-12-14
 
