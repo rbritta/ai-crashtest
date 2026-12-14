@@ -3,19 +3,41 @@
 // an in-process MCP server. The Agent SDK is only loaded when the suite really calls the model (--record,
 // --record-missing or --live); replaying the recorded answers needs nothing installed.
 //
-// To record: npm install --no-save @anthropic-ai/claude-agent-sdk zod, sign in to Claude Code (or set
-// ANTHROPIC_API_KEY), then run the suite with --record. CRASHTEST_MODULES can point at another folder
-// whose node_modules has those two packages.
+// To record: npm install --no-save @anthropic-ai/claude-agent-sdk@0.3.341 zod@4.3.6 (the versions in
+// PINNED), sign in to Claude Code (or set ANTHROPIC_API_KEY), then run the suite with --record.
+// CRASHTEST_MODULES can point at another folder whose node_modules has those two packages.
 
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { pathToFileURL } = require('node:url');
 const { createStore, TOOLS } = require('./store');
 
+// The versions the demo runs and records with. They are not in the fingerprint yet: adding them would
+// leave every recorded answer without its key, so they go in at the next full recording. Until then,
+// loading any other version is refused, so a recording cannot quietly mix versions.
+const PINNED = { '@anthropic-ai/claude-agent-sdk': '0.3.341', zod: '4.3.6' };
+
+/** The version of the package `name` that `req` resolves, from its own package.json. */
+function installedVersion(req, name) {
+  for (let dir = path.dirname(req.resolve(name)); ; dir = path.dirname(dir)) {
+    const file = path.join(dir, 'package.json');
+    if (fs.existsSync(file)) {
+      const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (pkg.name === name) return pkg.version;
+    }
+    if (path.dirname(dir) === dir) return undefined;
+  }
+}
+
 async function load(name) {
   const from = process.env.CRASHTEST_MODULES;
   const req = from ? createRequire(path.join(path.resolve(from), 'index.js')) : require;
+  const version = installedVersion(req, name);
+  if (PINNED[name] && version !== PINNED[name]) {
+    throw new Error(`the demo runs on ${name} ${PINNED[name]}, and ${version ?? 'an unknown version'} is installed: install ${name}@${PINNED[name]}, or change PINNED in agent.js and record every version of the demo again`);
+  }
   return import(pathToFileURL(req.resolve(name)).href);
 }
 
@@ -84,4 +106,4 @@ async function runAssistant({ system, model, message, trace, signal }) {
   return {}; // the text, tool calls, usage and model are all in the trace
 }
 
-module.exports = { runAssistant, zodShape, load, HARNESS_NOTE };
+module.exports = { runAssistant, zodShape, load, HARNESS_NOTE, PINNED };

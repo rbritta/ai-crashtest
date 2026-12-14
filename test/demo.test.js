@@ -37,3 +37,26 @@ test('the demo fingerprint covers the store data and the tool handlers', () => {
   tool.run = run;
   assert.equal(targetId(v3), before);
 });
+
+test('the demo loads only the pinned Agent SDK and zod, the versions the recording workflow installs', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { tmpDir } = require('./helpers');
+  const { load, PINNED } = require('../examples/store-agent/agent');
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'record.yml'), 'utf8');
+  for (const [name, version] of Object.entries(PINNED)) assert.ok(workflow.includes(`${name}@${version}`), `record.yml installs ${name}@${version}`);
+  // a folder whose Agent SDK is another version: nothing of it is run
+  const dir = tmpDir();
+  const pkg = path.join(dir, 'node_modules', '@anthropic-ai', 'claude-agent-sdk');
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: '@anthropic-ai/claude-agent-sdk', version: '0.3.999', main: 'index.js' }));
+  fs.writeFileSync(path.join(pkg, 'index.js'), "throw new Error('loaded');");
+  const before = process.env.CRASHTEST_MODULES;
+  process.env.CRASHTEST_MODULES = dir;
+  try {
+    await assert.rejects(load('@anthropic-ai/claude-agent-sdk'), /runs on @anthropic-ai\/claude-agent-sdk 0\.3\.341, and 0\.3\.999 is installed/);
+  } finally {
+    if (before === undefined) delete process.env.CRASHTEST_MODULES;
+    else process.env.CRASHTEST_MODULES = before;
+  }
+});
