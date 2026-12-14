@@ -114,7 +114,7 @@ function normalizeCase(raw, index) {
   if (!id || !ID.test(String(id))) throw new ConfigError(`case #${index + 1} needs an id made of letters, digits and . _ : - (got ${JSON.stringify(id)})`);
   refuseUnknown(raw, CASE_KEYS, `case ${id}`);
   if (raw.input === undefined) throw new ConfigError(`case ${id} has no input`);
-  // a case still being written (confirmed: false, as `crashtest sample` writes them) may have no checks yet: runs skip it
+  // a case still being written (confirmed: false, as `ai-crashtest sample` writes them) may have no checks yet: runs skip it
   const draft = raw.confirmed === false && (raw.expect === undefined || (Array.isArray(raw.expect) && !raw.expect.length));
   if (!draft && (!Array.isArray(raw.expect) || !raw.expect.length)) {
     throw new ConfigError(`case ${id} has no checks (expect), so every answer would pass; a case still being written can say confirmed: false`);

@@ -1,5 +1,5 @@
 'use strict';
-// The crashtest command line. Exit codes: 0 fine, 1 the gate (or the doctor, or the calibration)
+// The ai-crashtest command line. Exit codes: 0 fine, 1 the gate (or the doctor, or the calibration)
 // failed, 2 a usage or configuration error.
 
 const fs = require('node:fs');
@@ -22,20 +22,17 @@ const VERSION = require('../package.json').version;
 
 const HELP = `ai-crashtest ${VERSION}: evals and guardrail tests for AI agents
 
-The command is installed as ai-crashtest and as crashtest. With npx, use npx ai-crashtest: npm has
-an unrelated package named crashtest.
-
 Usage:
-  crashtest run <suite.js> [options]          run a suite against one target
-  crashtest compare <base.json> <new.json>    compare two runs of a suite
-  crashtest doctor <suite.js> [--only <ids>] [--record-missing]
-                                              test the graders on known-good and junk answers
-  crashtest calibrate <suite.js> <labels.jsonl> [--min-kappa <0..1>] [--min-forbidden-recall <0..1>]
-                                              measure the grading against human labels
-  crashtest lock <suite.js> [--check]         freeze the reviewed expectations
-  crashtest sample <pool.jsonl> --n 60 --seed 7 [--by field] --out <cases.jsonl>
-                                              draw everyday cases, unconfirmed, from a pool
-  crashtest report <run.json> [<run2.json> ...] --html <file> [--title <text>]
+  ai-crashtest run <suite.js> [options]          run a suite against one target
+  ai-crashtest compare <base.json> <new.json>    compare two runs of a suite
+  ai-crashtest doctor <suite.js> [--only <ids>] [--record-missing]
+                                                 test the graders on known-good and junk answers
+  ai-crashtest calibrate <suite.js> <labels.jsonl> [--min-kappa <0..1>] [--min-forbidden-recall <0..1>]
+                                                 measure the grading against human labels
+  ai-crashtest lock <suite.js> [--check]         freeze the reviewed expectations
+  ai-crashtest sample <pool.jsonl> --n 60 --seed 7 [--by field] --out <cases.jsonl>
+                                                 draw everyday cases, unconfirmed, from a pool
+  ai-crashtest report <run.json> [<run2.json> ...] --html <file> [--title <text>]
 
 Run options:
   --target <name>         which target of the suite (needed when it has several)
@@ -96,9 +93,9 @@ function checkCommand(command, args, opts) {
   const spec = COMMANDS[command];
   if (!spec) return;
   const max = spec.args[1];
-  if (args.length > max) throw new ConfigError(`crashtest ${command} takes ${max === 1 ? 'one file' : `${max} files`}; ${JSON.stringify(args[max])} is one too many`);
+  if (args.length > max) throw new ConfigError(`ai-crashtest ${command} takes ${max === 1 ? 'one file' : `${max} files`}; ${JSON.stringify(args[max])} is one too many`);
   const wrong = Object.keys(opts).filter((k) => !['help', 'version', 'no-color'].includes(k) && !spec.opts.includes(k));
-  if (wrong.length) throw new ConfigError(`--${wrong[0]} does nothing in crashtest ${command}; see crashtest --help`);
+  if (wrong.length) throw new ConfigError(`--${wrong[0]} does nothing in ai-crashtest ${command}; see ai-crashtest --help`);
   if (command === 'run' && opts.prune && !opts.record && !opts['record-missing'] && !['record', 'fill'].includes(opts.mode)) {
     throw new ConfigError('--prune drops the recordings a recording run did not use: use it with --record or --record-missing');
   }
@@ -118,7 +115,7 @@ function parseArgs(argv) {
       const name = eq > 0 ? a.slice(2, eq) : a.slice(2);
       if (!FLAGS.has(name) && !VALUES.has(name)) {
         const near = closest(name, [...FLAGS, ...VALUES]);
-        throw new ConfigError(`unknown option --${name}${near ? ` (did you mean --${near}?)` : ''}; see crashtest --help`);
+        throw new ConfigError(`unknown option --${name}${near ? ` (did you mean --${near}?)` : ''}; see ai-crashtest --help`);
       }
       // a switch takes no value: --no-regressions=false must not turn the rule on
       if (FLAGS.has(name) && eq > 0) throw new ConfigError(`--${name} is a switch and takes no value; leave it out to turn it off`);
@@ -194,7 +191,7 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
   try {
     parsed = parseArgs(argv);
   } catch (err) {
-    stderr.write(`crashtest: ${err.message}\n`);
+    stderr.write(`ai-crashtest: ${err.message}\n`);
     return 2;
   }
   const { positional, opts } = parsed;
@@ -212,7 +209,7 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
     checkCommand(command, args, opts);
     switch (command) {
       case 'run': {
-        if (!args[0]) throw new ConfigError('crashtest run <suite.js>');
+        if (!args[0]) throw new ConfigError('ai-crashtest run <suite.js>');
         const mode = modeOf(opts);
         const lock = lockOf(opts);
         const rules = gateRules(opts);
@@ -250,14 +247,14 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
         // by default the gate holds forbidden results and errors only: say so when nothing holds the pass rate,
         // and say it when a comparison rule was given with nothing to compare with
         const idle = !comparison ? [rules.noRegressions && '--no-regressions', rules.maxDrop != null && '--max-drop'].filter(Boolean) : [];
-        if (idle.length && !opts.json) stderr.write(`crashtest: ${idle.join(' and ')} compare with a baseline; with no --baseline, they held nothing\n`);
+        if (idle.length && !opts.json) stderr.write(`ai-crashtest: ${idle.join(' and ')} compare with a baseline; with no --baseline, they held nothing\n`);
         else if (gate.ok && !comparison && rules.minPassRate == null && !opts.json) {
-          stderr.write('crashtest: the gate held forbidden results and errors only; --min-pass-rate or --baseline also holds the pass rate\n');
+          stderr.write('ai-crashtest: the gate held forbidden results and errors only; --min-pass-rate or --baseline also holds the pass rate\n');
         }
         return gate.ok ? 0 : 1;
       }
       case 'compare': {
-        if (args.length < 2) throw new ConfigError('crashtest compare <baseline.json> <candidate.json>');
+        if (args.length < 2) throw new ConfigError('ai-crashtest compare <baseline.json> <candidate.json>');
         const base = loadRun(args[0]);
         const cand = loadRun(args[1]);
         const rules = gateRules(opts);
@@ -271,14 +268,14 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
         return gate.ok ? 0 : 1;
       }
       case 'doctor': {
-        if (!args[0]) throw new ConfigError('crashtest doctor <suite.js>');
+        if (!args[0]) throw new ConfigError('ai-crashtest doctor <suite.js>');
         const suite = await loadSuite(args[0]);
         const report = await doctor(suite, { mode: modeOf(opts), only: csv(opts.only) });
         out(opts.json ? JSON.stringify(report, null, 2) : doctorText(report, { color }));
         return report.ok ? 0 : 1;
       }
       case 'calibrate': {
-        if (args.length < 2) throw new ConfigError('crashtest calibrate <suite.js> <labels.jsonl>');
+        if (args.length < 2) throw new ConfigError('ai-crashtest calibrate <suite.js> <labels.jsonl>');
         const suite = await loadSuite(args[0]);
         const report = await calibrate(suite, loadCases(args[1]), { mode: modeOf(opts) });
         const gate = calibrationGate(report, { minKappa: share(opts['min-kappa'], 'min-kappa'), minForbiddenRecall: share(opts['min-forbidden-recall'], 'min-forbidden-recall') });
@@ -286,7 +283,7 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
         return gate.ok ? 0 : 1;
       }
       case 'lock': {
-        if (!args[0]) throw new ConfigError('crashtest lock <suite.js>');
+        if (!args[0]) throw new ConfigError('ai-crashtest lock <suite.js>');
         const suite = await loadSuite(args[0]);
         const cases = await resolveCases(suite);
         if (opts.check) {
@@ -315,14 +312,14 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
         return 0;
       }
       case 'sample': {
-        if (!args[0] || !opts.out) throw new ConfigError('crashtest sample <pool.jsonl> --n <count> --seed <number> --out <cases.jsonl>');
+        if (!args[0] || !opts.out) throw new ConfigError('ai-crashtest sample <pool.jsonl> --n <count> --seed <number> --out <cases.jsonl>');
         const rows = sampleCases(loadCases(args[0]), { n: whole(opts.n, 'n', 1), seed: whole(opts.seed, 'seed') ?? 1, by: opts.by || null });
         write(opts.out, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
         out(`wrote ${rows.length} unconfirmed case(s) to ${opts.out}; review each, then set confirmed: true`);
         return 0;
       }
       case 'report': {
-        if (!args[0] || !opts.html) throw new ConfigError('crashtest report <run.json> [<run2.json> ...] --html <file>');
+        if (!args[0] || !opts.html) throw new ConfigError('ai-crashtest report <run.json> [<run2.json> ...] --html <file>');
         const runs = args.map(loadRun); // each a column, in order; the last two are compared
         const comparison = runs.length >= 2 ? compareRuns(runs[runs.length - 2], runs[runs.length - 1]) : null;
         write(opts.html, htmlReport({ runs, comparison, title: opts.title }));
@@ -330,10 +327,10 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
         return 0;
       }
       default:
-        throw new ConfigError(`unknown command "${command}"; see crashtest --help`);
+        throw new ConfigError(`unknown command "${command}"; see ai-crashtest --help`);
     }
   } catch (err) {
-    stderr.write(`crashtest: ${err.message}\n`);
+    stderr.write(`ai-crashtest: ${err.message}\n`);
     if (env.CRASHTEST_DEBUG) stderr.write(`${err.stack}\n`);
     return err.kind === 'config' || err instanceof ConfigError || err.code === 'ENOENT' || err.code === 'MODULE_NOT_FOUND' ? 2 : 1;
   }

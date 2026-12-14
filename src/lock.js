@@ -1,7 +1,7 @@
 'use strict';
 // Locked cases: once a case's expectations are reviewed, its fingerprint goes into the lock file, and a
 // run refuses to score a case whose input or expectations changed afterwards. Changing a gold answer is
-// then a visible act (`crashtest lock`, a diff in review), never a quiet edit that moves the score. The
+// then a visible act (`ai-crashtest lock`, a diff in review), never a quiet edit that moves the score. The
 // lock also holds what grades every case, the suite's abstain rule and its judge, and with --strict-lock a
 // locked case that is gone or no longer confirmed stops the run: deleting a case is an edit like any other.
 

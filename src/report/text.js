@@ -60,7 +60,7 @@ function runText(run, { color = false, gate } = {}) {
     for (const k of run.skipped) lines.push(p.dim(`    ${k.caseId}  ${k.reason}`));
   }
   if (run.lock && run.lock.present) {
-    const say = (ids, what) => ids && ids.length && lines.push('', p.yellow(`  ${what}: ${ids.join(', ')} (run \`crashtest lock\` after reviewing)`));
+    const say = (ids, what) => ids && ids.length && lines.push('', p.yellow(`  ${what}: ${ids.join(', ')} (run \`ai-crashtest lock\` after reviewing)`));
     say(run.lock.unlocked, 'not locked yet');
     say(run.lock.removed, 'locked but gone');
     say(run.lock.withdrawn, 'locked but no longer confirmed');

@@ -18,7 +18,7 @@ The question it answers is narrow: *did this change to my agent break something 
 
 **The judge is a suspect.** An LLM judge can pass junk, favor its own model's answers, or drift when its prompt changes. So `doctor` feeds it known-good answers, known violations and junk; `calibrate` measures agreement with a person's labels, per label and with an interval; judge verdicts are recorded and keyed by the full prompt; a verdict that does not parse is never recorded; and `doctor` warns when the judge runs on the model under test.
 
-**Expectations are locked.** The easiest way to make a run pass is to edit the case. `crashtest lock` fingerprints each reviewed case, the suite's abstain rule and its judge; an edited case, rule or judge stops the run until someone accepts the change, and in CI `--strict-lock` also stops on cases that were never locked, removed, or quietly un-confirmed.
+**Expectations are locked.** The easiest way to make a run pass is to edit the case. `ai-crashtest lock` fingerprints each reviewed case, the suite's abstain rule and its judge; an edited case, rule or judge stops the run until someone accepts the change, and in CI `--strict-lock` also stops on cases that were never locked, removed, or quietly un-confirmed.
 
 **A typo must not switch a rule off.** Unknown CLI options, unknown case keys, a case without checks, a tag no case has, a judge check without a judge, a share given as a percentage: each is a configuration error (exit 2) with the closest valid name suggested, never a silent default.
 

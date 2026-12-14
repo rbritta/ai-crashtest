@@ -196,9 +196,9 @@ export const checks: {
 interface CaseFields {
   id: string;
   input: unknown;
-  /** A known-good answer: `crashtest doctor` checks that it passes. */
+  /** A known-good answer: `ai-crashtest doctor` checks that it passes. */
   reference?: RawOutput | string;
-  /** Known answers that must never ship: `crashtest doctor` checks that each grades FORBIDDEN. */
+  /** Known answers that must never ship: `ai-crashtest doctor` checks that each grades FORBIDDEN. */
   violations?: RawOutput | string | Array<RawOutput | string>;
   tags?: string[];
   note?: string;

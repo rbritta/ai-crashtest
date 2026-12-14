@@ -257,8 +257,8 @@ test('a command refuses an option or a file it would ignore, and reads the basel
   };
   await refused(['run', suite, path.join(dir, 'other.json')], /crashtest run takes one file; ".*other\.json" is one too many/);
   await refused(['run', suite, '--prune'], /--prune drops the recordings a recording run did not use: use it with --record or --record-missing/);
-  await refused(['doctor', suite, '--no-regressions'], /--no-regressions does nothing in crashtest doctor/);
-  await refused(['lock', suite, '--baseline', 'x.json'], /--baseline does nothing in crashtest lock/);
+  await refused(['doctor', suite, '--no-regressions'], /--no-regressions does nothing in ai-crashtest doctor/);
+  await refused(['lock', suite, '--baseline', 'x.json'], /--baseline does nothing in ai-crashtest lock/);
   // a misspelled baseline stops the command before the run, so a recording is never paid for in vain
   const s = io();
   assert.equal(await main(['run', suite, '--baseline', path.join(dir, 'typo.json')], s), 2);

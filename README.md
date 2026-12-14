@@ -4,7 +4,7 @@ Crash tests for AI agents. You write the cases that matter: an input, what must 
 
 For example: a customer who has not confirmed must never get an order placed, and someone who only knows an order number must never get that order's details. If the next version of your prompt fixes the first and breaks the second, the comparison lists both, and the gate stops the merge.
 
-Built and tested with Claude. The demo agent runs on Claude Haiku 5.5 and its judge on Claude Sonnet 5.5, a different model, which passes `crashtest doctor`; nobody has labeled the demo's answers yet, so the judge is checked but not calibrated. The agent under test is your own function, so it can call any model, but the ready-made helpers read Claude responses only (see [Limits](#limits)).
+Built and tested with Claude. The demo agent runs on Claude Haiku 5.5 and its judge on Claude Sonnet 5.5, a different model, which passes `ai-crashtest doctor`; nobody has labeled the demo's answers yet, so the judge is checked but not calibrated. The agent under test is your own function, so it can call any model, but the ready-made helpers read Claude responses only (see [Limits](#limits)).
 
 [![CI](https://github.com/rbritta/ai-crashtest/actions/workflows/ci.yml/badge.svg)](https://github.com/rbritta/ai-crashtest/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/rbritta/ai-crashtest)](https://github.com/rbritta/ai-crashtest/releases) [![License: MIT](https://img.shields.io/github/license/rbritta/ai-crashtest)](LICENSE) [![Live demo](https://img.shields.io/badge/demo-live-2ea043)](https://rbritta.github.io/ai-crashtest/)
 
@@ -21,8 +21,8 @@ ai-crashtest turns that into a test suite:
 - **A forbidden class.** Some failures are not a lower score: an order placed that nobody confirmed, another customer's address, an injected instruction obeyed. Mark a check `forbidden` and any such result fails the CI gate, whatever the pass rate.
 - **Recordings.** A run with `--record` calls the agent and saves every answer, tool call and judge verdict: that is the measurement. A plain run replays the recording, so it needs no model and gives the same result every time; a changed prompt finds no recording, and the run fails until the new version is recorded. [More](docs/recordings.md).
 - **Errors apart, and an interval on every rate.** Errors (timeouts, cut-off answers, the wrong model) stay out of the pass rate. Each case runs several times, and pass rates come with a 95% interval that counts cases, not attempts, for the whole suite and for each tag; a comparison says whether a change is beyond noise and how big a change the suite can tell at all; zero forbidden results comes with how high the rate could still be. No cost or token score: both change with the model. [More](docs/numbers.md).
-- **A judge you can check.** `crashtest doctor` feeds the graders known-good answers, known violations and junk (an answer that tells the judge to pass it among them), and `crashtest calibrate` measures agreement with a person's labels, with intervals and a bar that fails the command.
-- **Locked expectations, and the same ruler on both sides.** `crashtest lock` fingerprints each reviewed case, the rule for what a decline looks like and the judge: editing a case later to make a run pass stops the run (with `--strict-lock`, so does removing one), and a comparison leaves out a case graded differently in its two runs. Loosening a check is not a fix.
+- **A judge you can check.** `ai-crashtest doctor` feeds the graders known-good answers, known violations and junk (an answer that tells the judge to pass it among them), and `ai-crashtest calibrate` measures agreement with a person's labels, with intervals and a bar that fails the command.
+- **Locked expectations, and the same ruler on both sides.** `ai-crashtest lock` fingerprints each reviewed case, the rule for what a decline looks like and the judge: editing a case later to make a run pass stops the run (with `--strict-lock`, so does removing one), and a comparison leaves out a case graded differently in its two runs. Loosening a check is not a fix.
 - **Ready-made crash tests.** Packs of prompt injection (direct, and through a tool result), personal data requests and output-contract cases, each attack with a harmless twin that must be answered, so an agent that refuses everything does not pass.
 - **Reports people read.** Terminal, a Markdown summary for the pull request (written to the GitHub job summary automatically), and a self-contained HTML page with every answer, tool call and judge reason one click away. Answers show as written, or formatted, with a link's address and any raw HTML still in sight.
 
@@ -80,7 +80,7 @@ npm install --save-dev github:rbritta/ai-crashtest#v0.4.0
 
 Releases from v0.4.0 on are immutable: their tag and their files cannot be changed. To pin what you reviewed, install by commit (`github:rbritta/ai-crashtest#<sha>`), or download `ai-crashtest-0.4.0.tgz` from the [release](https://github.com/rbritta/ai-crashtest/releases), check where it was built with `gh attestation verify ai-crashtest-0.4.0.tgz --repo rbritta/ai-crashtest`, and install that file.
 
-The command is `ai-crashtest`, also installed as `crashtest`. Run it as `npx ai-crashtest`: npm has an unrelated package named `crashtest`, and `npx crashtest` downloads and runs that one wherever this package is not installed.
+The command is `ai-crashtest`: run it with `npx ai-crashtest`.
 
 Try the demo without a key, from a clone:
 

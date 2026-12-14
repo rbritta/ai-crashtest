@@ -149,7 +149,7 @@ test('the lock holds the judge: a changed judge stops the run, and an older lock
   delete doc.grading.judge;
   fs.writeFileSync(suite.lock, JSON.stringify(doc));
   assert.equal(checkLock(await resolveCases(suite), suite.lock, suite).gradingParts.judge, 'unlocked');
-  await assert.rejects(runSuite(suite, { mode: 'record', save: false, git: false, lock: 'strict' }), /predates locking the judge; run `crashtest lock` once/);
+  await assert.rejects(runSuite(suite, { mode: 'record', save: false, git: false, lock: 'strict' }), /predates locking the judge; run `ai-crashtest lock` once/);
 });
 
 const SRC = path.resolve(__dirname, '..', 'src').replace(/\\/g, '/');

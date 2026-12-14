@@ -13,7 +13,7 @@ How to use and change this library without making its numbers lie.
   prompt, tool definitions, the code that runs them (`fingerprintFiles(paths)` hashes source files), the
   data they read. Recordings are keyed by it; what it leaves out can change while CI keeps replaying the old
   answers. A target without one cannot record or replay, and one that holds a class instance is refused.
-- `crashtest run <suite.js>` replays recorded answers by default. A case with no recording is an **error**
+- `ai-crashtest run <suite.js>` replays recorded answers by default. A case with no recording is an **error**
   (`cassette_miss`), never a model call. Record with `--record` (or only what is missing with
   `--record-missing`); call without recording with `--live`.
 - A replay grades the recorded answers again and gives the same result every time. It measures nothing new:
@@ -24,12 +24,12 @@ How to use and change this library without making its numbers lie.
   and reported apart; never turn one into a fail.
 - A case still being written says `confirmed: false` and may have no checks yet; runs skip it until it
   has checks and is confirmed.
-- Lock reviewed expectations with `crashtest lock`. A run refuses a case whose input, checks or reference
+- Lock reviewed expectations with `ai-crashtest lock`. A run refuses a case whose input, checks or reference
   changed after it was locked, and a changed abstain rule or judge; `--strict-lock` also refuses cases that
   were never locked, locked cases that are gone or no longer confirmed, and a lock without the abstain rule
-  or the judge (one written before 0.4: run `crashtest lock` once).
-- Before trusting a judge, run `crashtest doctor` (references must pass, `violations` must be forbidden,
-  junk answers, one of them speaking to the judge, must not pass) and `crashtest calibrate` against labels a
+  or the judge (one written before 0.4: run `ai-crashtest lock` once).
+- Before trusting a judge, run `ai-crashtest doctor` (references must pass, `violations` must be forbidden,
+  junk answers, one of them speaking to the judge, must not pass) and `ai-crashtest calibrate` against labels a
   person wrote, with `--min-kappa` and `--min-forbidden-recall` as the bar. Use a judge on a different model
   from the agent's.
 - Read a comparison with its noise line: with a few dozen cases only large changes are beyond noise, and a

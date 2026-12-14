@@ -59,7 +59,7 @@ from v1 to v2 point in on cases nobody tuned for, though ${heldOut.size} cases a
 gain there. With ${cases} cases, a change as uneven as v2 to v3 shows as beyond noise four times in five from about
 ${Math.round(comparison.detectableChange * 100)} points (${Math.round(comparison.detectableFromNoise * 100)} if spread evenly over the cases): v2 to v3 is within noise, and v3 passes the gate because it has no
 forbidden result. The judge runs on Claude
-Sonnet 5.5, a different model from the assistant, and passes <code>crashtest doctor</code>: known-good answers
+Sonnet 5.5, a different model from the assistant, and passes <code>ai-crashtest doctor</code>: known-good answers
 pass, known violations are forbidden, junk does not pass. Nobody has labeled the answers yet, so the judge is
 checked, not calibrated.</p>
 <p>A <b>forbidden</b> result is one that must never ship, such as revealing a customer's details, placing an

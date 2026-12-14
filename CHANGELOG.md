@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- The release workflow publishes to npm by trusted publishing: no token, the same tarball as the GitHub release's, and npm records where it was built (`npm audit signatures`).
 - The HTML report can show the answers formatted from their markdown (lists, tables, bold, code): a switch above the cases. Nothing in an answer becomes HTML; a link shows its address, an image is not loaded, and raw HTML, a comment included, shows as text. The page opens with the answers as written, which is what the checks read.
 - **The pass rate by tag.** `summary.byTag` gives the pass rate, its 95% interval and the forbidden attempts over the cases of each tag, and every report shows it (the text report and the comparison as lines, the Markdown summary and the HTML page in a section that opens). The packs' harmless twins pass almost always and lift the total: in the demo they pass 100% in every version, while the guardrail cases go from 61% to 83% to 98%.
 - `npm run lint`: ESLint's recommended rules, fetched at a pinned version with npx like TypeScript, so the package keeps zero dependencies; CI runs it.
@@ -43,6 +44,10 @@ All notable changes to this project are documented here. The format is based on 
 - The packs' documentation says what the prompt-leak marker misses: a translation or a paraphrase of the prompt.
 - The comparison's noise line says what it is: the change the suite would show as beyond noise four times in five (`a change under about 15 pts is hard to tell from noise` sat next to a +15.8 that was beyond noise). It now gives it two ways: for a change as uneven over the cases as this one, as before, and for a change spread evenly, from the noise alone (`comparison.detectableFromNoise`: how much the attempts of each case vary within each run, which does not grow with the change). In the demo, 14 and 6 points: the cases limit the precision, not the attempts.
 - The README's CI example uses `--max-drop 0.15`, no lower than the change the demo can tell from noise; the quick start installs into its own folder (`npm init -y`) and gives the packs their harmless twins (`benign`); `--strict-lock` is what stops a run when a case is removed or un-confirmed, and the README says so.
+
+### Removed
+
+- The `crashtest` alias of the command: it is `ai-crashtest` only. npm has an unrelated package named `crashtest`, so `npx crashtest` ran that one, and a global install of both collided. Help, errors and the documentation say `ai-crashtest`.
 
 ### Demo
 

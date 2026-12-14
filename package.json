@@ -25,8 +25,7 @@
   "main": "src/index.js",
   "types": "index.d.ts",
   "bin": {
-    "ai-crashtest": "bin/crashtest.js",
-    "crashtest": "bin/crashtest.js"
+    "ai-crashtest": "bin/crashtest.js"
   },
   "files": [
     "bin/",

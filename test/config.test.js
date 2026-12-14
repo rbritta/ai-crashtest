@@ -92,7 +92,7 @@ test('a case still being written may have no checks: runs skip it, even with --i
   await assert.rejects(runSuite(only, { mode: 'off', save: false, git: false }), /nothing to run: no selected case has checks yet/);
 });
 
-test('crashtest sample, then run: the drawn cases load and wait for review', async () => {
+test('ai-crashtest sample, then run: the drawn cases load and wait for review', async () => {
   const { main } = require('../src/cli');
   const dir = tmpDir();
   const SRC = path.resolve(__dirname, '..', 'src').replace(/\\/g, '/');

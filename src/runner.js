@@ -92,7 +92,7 @@ async function runSuite(given, opts = {}) {
 
   // locked expectations, checked on the whole suite: a case left out by --only is not a removed one
   const lockPolicy = opts.lock || 'check';
-  const accept = 'review the change and run `crashtest lock` to accept it';
+  const accept = 'review the change and run `ai-crashtest lock` to accept it';
   const selected = new Set(cases.map((c) => c.id));
   const whole = lockPolicy === 'ignore' ? null : checkLock(allCases, suite.lock, suite);
   const lock = whole
@@ -108,7 +108,7 @@ async function runSuite(given, opts = {}) {
     if (lock.unlocked.length) throw new ConfigError(`--strict-lock: ${lock.unlocked.join(', ')} are not locked yet; ${accept}`);
     if (lock.removed.length) throw new ConfigError(`--strict-lock: ${lock.removed.join(', ')} are locked but gone from the suite; ${accept}`);
     if (lock.withdrawn.length) throw new ConfigError(`--strict-lock: ${lock.withdrawn.join(', ')} are locked but no longer confirmed; ${accept}`);
-    if (lock.grading === 'unlocked') throw new ConfigError(`--strict-lock: ${lockName} predates locking the ${gradingOf('unlocked')}; run \`crashtest lock\` once to add it`);
+    if (lock.grading === 'unlocked') throw new ConfigError(`--strict-lock: ${lockName} predates locking the ${gradingOf('unlocked')}; run \`ai-crashtest lock\` once to add it`);
   }
 
   const skipped = [];

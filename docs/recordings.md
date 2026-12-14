@@ -5,7 +5,7 @@ How answers are recorded and replayed, and what ties a recording to a version of
 Calling a model is slow and never gives the same answers twice, so a run is split in two:
 
 - **Recording is the measurement.** `--record` calls the agent and the judge and saves every answer, tool call and verdict in a cassette, a JSON file you commit next to the suite.
-- **Replay grades the recording again.** A plain `crashtest run` reads the cassette instead of calling anything, so it gives the same result every time. It does not tell you whether the agent got better; only a new recording does.
+- **Replay grades the recording again.** A plain `ai-crashtest run` reads the cassette instead of calling anything, so it gives the same result every time. It does not tell you whether the agent got better; only a new recording does.
 
 What replay is for:
 
