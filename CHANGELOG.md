@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+Drops that show only across cases, the pass rate by tag, rubrics as lists of criteria, and the package on npm.
+
 ### Fixed
 
 - **`--no-regressions` sees drops that no case shows alone.** At three attempts per case, one case going from 3 of 3 to 0 of 3 failed the gate, but three such cases passed it, and so did one break next to one fix. A comparison now first tests all the cases together (exact and stratified by case: the truncated product method of one-sided Fisher p-values), and a case is `broke` only when the cases together also dropped beyond chance; the gate then fails on drops among the remaining cases that are beyond chance together (`comparison.drop`). Two runs of the same agent fail it at most about 5% of the time (1%, 4% and 5% at one, three and ten attempts per case in a simulation of 24 cases); three cases falling from 97% to 10% are caught 92% of the time at three attempts.
