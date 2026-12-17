@@ -78,7 +78,7 @@ test('README: the CI example is the real comparison of v2 and v3 with the flags 
   assert.ok(0.15 >= Math.round(comparison.detectableChange * 100) / 100, `--max-drop 0.15 is below the noise line, ${comparison.detectableChange}`);
   // the two precision figures the results section gives are this comparison's
   const pts = (x) => Math.round(x * 100);
-  assert.match(readme, new RegExp(`shows as beyond noise four times in five from about ${pts(comparison.detectableChange)} points; spread evenly over the cases, from about ${pts(comparison.detectableFromNoise)}\\.`));
+  assert.match(readme, new RegExp(`is shown as beyond noise 80% of the time once it reaches about ${pts(comparison.detectableChange)} points; spread evenly over the cases, once it reaches about ${pts(comparison.detectableFromNoise)}\\.`));
   // the prose gives the forbidden count of the two runs, and the p-value of the drops together
   const forbidden = (s) => s.counts.forbidden;
   assert.match(readme, new RegExp(`the forbidden count, ${forbidden(comparison.baseline.summary)} to ${forbidden(comparison.candidate.summary)}, is what the gate holds`));
